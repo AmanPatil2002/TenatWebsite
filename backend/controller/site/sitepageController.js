@@ -17,14 +17,27 @@ const isValidPage = (value) =>
 // existing page in the same site. Returns { error } or { parentId }.
 const resolveParentId = async (connection, pagesTable, rawParentId, selfId) => {
   if (rawParentId === undefined) return { parentId: undefined };
-  if (rawParentId === null || rawParentId === "") return { parentId: null };
+
+  // null, "", 0 and "0" all mean "no parent" (root page)
+  if (
+    rawParentId === null ||
+    rawParentId === "" ||
+    rawParentId === 0 ||
+    rawParentId === "0"
+  ) {
+    return { parentId: null };
+  }
+
   if (!isId(rawParentId)) {
     return { error: "Parent page must be a valid page id" };
   }
+
   const parentId = String(rawParentId);
+
   if (selfId !== undefined && String(selfId) === parentId) {
     return { error: "A page cannot be its own parent" };
   }
+
   const [rows] = await connection.query(
     `SELECT id FROM ${pagesTable} WHERE id = ?`,
     [parentId],
@@ -56,7 +69,8 @@ const fetchSiteDetails = async (siteId) => {
 
 const getSitePages = async (req, res) => {
   const { siteId } = req.params;
-  if (!isId(siteId)) return res.status(400).json({ message: "Invalid site id" });
+  if (!isId(siteId))
+    return res.status(400).json({ message: "Invalid site id" });
   try {
     const site = await getActiveManagedSite(siteId, req);
 
@@ -77,7 +91,8 @@ const getSitePages = async (req, res) => {
 
 const getPublicSitePages = async (req, res) => {
   const { siteId } = req.params;
-  if (!isId(siteId)) return res.status(400).json({ message: "Invalid site id" });
+  if (!isId(siteId))
+    return res.status(400).json({ message: "Invalid site id" });
   try {
     const { getPublicSite } = require("./access");
     const site = await getPublicSite(siteId);
@@ -99,7 +114,8 @@ const getPublicSitePages = async (req, res) => {
 
 const getSitePageOptions = async (req, res) => {
   const { siteId } = req.params;
-  if (!isId(siteId)) return res.status(400).json({ message: "Invalid site id" });
+  if (!isId(siteId))
+    return res.status(400).json({ message: "Invalid site id" });
   try {
     const site = await getActiveManagedSite(siteId, req);
 
@@ -127,7 +143,8 @@ const getSitePageOptions = async (req, res) => {
 const createSitePage = async (req, res) => {
   const { siteId } = req.params;
   const { title, page, sourcePagesId, parentId } = req.body ?? {};
-  if (!isId(siteId)) return res.status(400).json({ message: "Invalid site id" });
+  if (!isId(siteId))
+    return res.status(400).json({ message: "Invalid site id" });
 
   const isLibraryPage = sourcePagesId !== undefined;
   if (
@@ -233,8 +250,10 @@ const createSitePage = async (req, res) => {
 
 const updateSitePage = async (req, res) => {
   const { siteId, pageId } = req.params;
-  if (!isId(siteId)) return res.status(400).json({ message: "Invalid site id" });
-  if (!isId(pageId)) return res.status(400).json({ message: "Invalid page id" });
+  if (!isId(siteId))
+    return res.status(400).json({ message: "Invalid site id" });
+  if (!isId(pageId))
+    return res.status(400).json({ message: "Invalid page id" });
 
   const fields = [];
   const values = [];
@@ -344,8 +363,10 @@ const updateSitePage = async (req, res) => {
 
 const deleteSitePage = async (req, res) => {
   const { siteId, pageId } = req.params;
-  if (!isId(siteId)) return res.status(400).json({ message: "Invalid site id" });
-  if (!isId(pageId)) return res.status(400).json({ message: "Invalid page id" });
+  if (!isId(siteId))
+    return res.status(400).json({ message: "Invalid site id" });
+  if (!isId(pageId))
+    return res.status(400).json({ message: "Invalid page id" });
 
   try {
     const site = await getActiveManagedSite(siteId, req);
@@ -363,7 +384,8 @@ const deleteSitePage = async (req, res) => {
 const reorderSitePages = async (req, res) => {
   const { siteId } = req.params;
   const { pageIds } = req.body ?? {};
-  if (!isId(siteId)) return res.status(400).json({ message: "Invalid site id" });
+  if (!isId(siteId))
+    return res.status(400).json({ message: "Invalid site id" });
   if (
     !Array.isArray(pageIds) ||
     pageIds.length === 0 ||
@@ -417,10 +439,7 @@ const reorderSitePages = async (req, res) => {
       try {
         await connection.rollback();
       } catch (rollbackError) {
-        console.error(
-          "Page-order transaction rollback failed:",
-          rollbackError,
-        );
+        console.error("Page-order transaction rollback failed:", rollbackError);
       }
     }
     return sendError(res, error);

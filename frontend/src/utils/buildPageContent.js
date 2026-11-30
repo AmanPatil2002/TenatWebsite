@@ -181,33 +181,47 @@ export function buildFormMarkup({
   successMessage = "Thank you. Your submission was received.",
 }) {
   if (!resource || !Array.isArray(fields) || !fields.length) return "";
-  const fieldMarkup = fields.map((field) => {
-    const name = String(field.name || "").trim();
-    if (!/^[a-z][a-z0-9_]*$/i.test(name)) return "";
-    const label = escapeHtml(field.label || humanize(name));
-    const required = field.required ? " required" : "";
-    const type =
-      field.type === "email" ? "email" :
-      field.type === "phone" ? "tel" :
-      field.type === "number" ? "number" :
-      field.type === "date" ? "date" :
-      field.type === "time" ? "time" :
-      "text";
+  const fieldMarkup = fields
+    .map((field) => {
+      const name = String(field.name || "").trim();
+      if (!/^[a-z][a-z0-9_]*$/i.test(name)) return "";
+      const label = escapeHtml(field.label || humanize(name));
+      const required = field.required ? " required" : "";
+      const type =
+        field.type === "email"
+          ? "email"
+          : field.type === "phone"
+            ? "tel"
+            : field.type === "number"
+              ? "number"
+              : field.type === "date"
+                ? "date"
+                : field.type === "time"
+                  ? "time"
+                  : "text";
 
-    if (field.type === "textarea") {
-      return `<div style="margin-bottom:12px;"><label style="display:block;margin-bottom:6px;">${label}</label><textarea name="${escapeAttr(name)}"${required} rows="4" style="width:100%;"></textarea></div>`;
-    }
-    if (field.type === "select" && Array.isArray(field.options) && field.options.length) {
-      const options = field.options.map((option) =>
-        `<option value="${escapeAttr(option)}">${escapeHtml(humanize(option))}</option>`
-      ).join("");
-      return `<div style="margin-bottom:12px;"><label style="display:block;margin-bottom:6px;">${label}</label><select name="${escapeAttr(name)}"${required} style="width:100%;"><option value="">Select</option>${options}</select></div>`;
-    }
-    if (field.type === "checkbox") {
-      return `<div style="margin-bottom:12px;"><label><input type="checkbox" name="${escapeAttr(name)}" value="1"${required} /> ${label}</label></div>`;
-    }
-    return `<div style="margin-bottom:12px;"><label style="display:block;margin-bottom:6px;">${label}</label><input type="${type}" name="${escapeAttr(name)}"${required} style="width:100%;" /></div>`;
-  }).join("");
+      if (field.type === "textarea") {
+        return `<div style="margin-bottom:12px;"><label style="display:block;margin-bottom:6px;">${label}</label><textarea name="${escapeAttr(name)}"${required} rows="4" style="width:100%;"></textarea></div>`;
+      }
+      if (
+        field.type === "select" &&
+        Array.isArray(field.options) &&
+        field.options.length
+      ) {
+        const options = field.options
+          .map(
+            (option) =>
+              `<option value="${escapeAttr(option)}">${escapeHtml(humanize(option))}</option>`,
+          )
+          .join("");
+        return `<div style="margin-bottom:12px;"><label style="display:block;margin-bottom:6px;">${label}</label><select name="${escapeAttr(name)}"${required} style="width:100%;"><option value="">Select</option>${options}</select></div>`;
+      }
+      if (field.type === "checkbox") {
+        return `<div style="margin-bottom:12px;"><label><input type="checkbox" name="${escapeAttr(name)}" value="1"${required} /> ${label}</label></div>`;
+      }
+      return `<div style="margin-bottom:12px;"><label style="display:block;margin-bottom:6px;">${label}</label><input type="${type}" name="${escapeAttr(name)}"${required} style="width:100%;" /></div>`;
+    })
+    .join("");
 
   return `<form data-form="${escapeAttr(resource)}" data-success-message="${escapeAttr(successMessage)}" style="max-width:640px;margin:24px auto;padding:20px;border:1px solid #e5e7eb;border-radius:12px;">${fieldMarkup}<div style="position:absolute;left:-9999px;" aria-hidden="true"><label>Website</label><input type="text" name="website" tabindex="-1" autocomplete="off" /></div><button type="submit">${escapeHtml(submitText)}</button><p data-form-status role="status"></p></form>`;
 }
@@ -216,39 +230,80 @@ export function buildFormMarkup({
 /*  Hydration logic (shared with Site.jsx)                             */
 /* ------------------------------------------------------------------ */
 
-// "this foreign key points at <entity>; copy <source> into <field>".
+/* Relationship lookups
+ * --------------------
+ * Tables store foreign keys (classId, teacherId, ...). At render time every
+ * foreign key listed below is looked up in the related table and copied into
+ * readable fields on the record, so a template can use
+ *     <td data-field="teacherName"></td>
+ * instead of showing the number in teacherId.
+ *
+ *   rel(entity, field, source, fallback)
+ *       copy ONE value: related[source] -> record[field]
+ *       (source is a column name, or a function(relatedRecord))
+ *   via(entity, { field: source, ... })
+ *       copy SEVERAL values from the same related record.
+ *
+ * Related records are enriched once before copying, so a source can itself
+ * be a name the related record got from its own lookups
+ * (e.g. matchresults -> matches -> teamAName).
+ *
+ * A field is only filled when the record has no value for it already, so
+ * columns such as orders.customerName or tickets.attendeeName are never
+ * overwritten.
+ *
+ * Tables that exist in more than one site type (appointments, orders,
+ * orderitems, payments, attendance, reviews, proposals) list the foreign
+ * keys of every type in one entry; keys a table doesn't have are ignored.
+ */
 const rel = (entity, field, source = "name", fallback) => ({
   entity,
   fields: { [field]: source },
   ...(fallback ? { fallback: { [field]: fallback } } : {}),
 });
 
+const via = (entity, fields) => ({ entity, fields });
+
+const classLabel = (record) =>
+  `${record.name || ""}${record.section ? ` - ${record.section}` : ""}`;
+
+const addressLabel = (record) =>
+  [record.line1, record.city, record.state, record.zipCode]
+    .filter(Boolean)
+    .join(", ");
+
 const HYDRATION_RELATIONSHIPS = {
-  /* school */
-  students: {
-    classId: {
-      entity: "classes",
-      fields: {
-        className: (record) =>
-          `${record.name || ""}${record.section ? ` - ${record.section}` : ""}`,
-      },
-    },
+  /* ---------------------------- school ---------------------------- */
+  classes: { classTeacherId: rel("teachers", "classTeacherName") },
+  students: { classId: rel("classes", "className", classLabel) },
+  subjects: {
+    classId: rel("classes", "className", classLabel),
+    teacherId: rel("teachers", "teacherName"),
   },
-  classes: {
-    classTeacherId: rel("teachers", "classTeacherName"),
+  attendance: {
+    studentId: rel("students", "studentName"), // school
+    classId: rel("classes", "className", classLabel), // school
+    memberId: rel("members", "memberName"), // gym
+  },
+  exams: {
+    classId: rel("classes", "className", classLabel),
+    subjectId: rel("subjects", "subjectName"),
+  },
+  examresults: {
+    studentId: rel("students", "studentName"),
+    examId: via("exams", {
+      examName: "name",
+      subjectName: "subjectName",
+      className: "className",
+    }),
+  },
+  feestructures: { classId: rel("classes", "className", classLabel) },
+  feepayments: {
+    studentId: rel("students", "studentName"),
+    feeStructureId: rel("feestructures", "feeStructureName"),
   },
 
-  /* ecommerce */
-  products: {
-    categoryId: rel(
-      "productcategories",
-      "categoryName",
-      "name",
-      "Uncategorized",
-    ),
-  },
-
-  /* medical */
+  /* ---------------------------- medical --------------------------- */
   doctors: {
     departmentId: rel(
       "departments",
@@ -257,66 +312,294 @@ const HYDRATION_RELATIONSHIPS = {
       "General Department",
     ),
   },
+  doctoravailability: { doctorId: rel("doctors", "doctorName") },
+  appointments: {
+    doctorId: rel("doctors", "doctorName"), // medical
+    patientId: rel("patients", "patientName"), // medical
+    serviceId: rel("services", "serviceName"), // spa
+    therapistId: rel("therapists", "therapistName"), // spa
+  },
+  prescriptions: {
+    appointmentId: rel("appointments", "appointmentDate", "appointmentDate"),
+    doctorId: rel("doctors", "doctorName"),
+    patientId: rel("patients", "patientName"),
+  },
 
-  /* restaurant */
+  /* --------------------------- ecommerce -------------------------- */
+  products: {
+    categoryId: rel(
+      "productcategories",
+      "categoryName",
+      "name",
+      "Uncategorized",
+    ),
+  },
+  productimages: { productId: rel("products", "productName") },
+  addresses: { customerId: rel("customers", "customerName") },
+  carts: { customerId: rel("customers", "customerName") },
+  cartitems: {
+    cartId: via("carts", { customerName: "customerName" }),
+    productId: rel("products", "productName"),
+  },
+  orders: {
+    customerId: rel("customers", "customerName"), // ecommerce
+    shippingAddressId: rel("addresses", "shippingAddress", addressLabel),
+    couponId: rel("coupons", "couponCode", "code"),
+    tableId: rel("restauranttables", "tableNumber", "tableNumber"), // restaurant
+    reservationId: rel("reservations", "reservationName", "customerName"),
+  },
+  orderitems: {
+    orderId: rel("orders", "orderNo", "orderNo"),
+    productId: rel("products", "productName"), // ecommerce
+    menuItemId: rel("menuitems", "menuItemName"), // restaurant
+  },
+  shipments: { orderId: rel("orders", "orderNo", "orderNo") },
+  payments: {
+    orderId: rel("orders", "orderNo", "orderNo"), // ecommerce
+    bookingId: via("salonbookings", {
+      customerName: "customerName",
+      serviceName: "serviceName",
+      stylistName: "stylistName",
+    }), // salon
+  },
+  productreviews: {
+    productId: rel("products", "productName"),
+    customerId: rel("customers", "customerName"),
+  },
+  wishlists: {
+    customerId: rel("customers", "customerName"),
+    productId: rel("products", "productName"),
+  },
+
+  /* -------------------------- restaurant -------------------------- */
   menuitems: { categoryId: rel("menucategories", "categoryName") },
 
-  /* hotel */
+  /* ----------------------------- hotel ---------------------------- */
   rooms: { roomTypeId: rel("roomtypes", "roomTypeName") },
+  bookings: {
+    roomId: via("rooms", {
+      roomNumber: "roomNumber",
+      roomTypeName: "roomTypeName",
+    }),
+  },
+  roomamenities: {
+    roomTypeId: rel("roomtypes", "roomTypeName"),
+    amenityId: rel("amenities", "amenityName"),
+  },
+  roominventory: {
+    roomId: via("rooms", {
+      roomNumber: "roomNumber",
+      roomTypeName: "roomTypeName",
+    }),
+  },
+  invoices: {
+    bookingId: via("bookings", {
+      guestName: "guestName",
+      roomNumber: "roomNumber",
+    }),
+  },
+  hotelreviews: { bookingId: via("bookings", { roomNumber: "roomNumber" }) },
 
-  /* real estate */
+  /* -------------------------- real estate ------------------------- */
   properties: { propertyTypeId: rel("propertytypes", "propertyTypeName") },
+  propertyinquiries: {
+    propertyId: rel("properties", "propertyTitle", "title"),
+    agentId: rel("agents", "agentName"),
+  },
+  propertyviewings: {
+    propertyId: rel("properties", "propertyTitle", "title"),
+    agentId: rel("agents", "agentName"),
+  },
+  propertyfavorites: {
+    propertyId: rel("properties", "propertyTitle", "title"),
+  },
 
-  /* gym */
+  /* ------------------------------ gym ----------------------------- */
   members: { planId: rel("membershipplans", "planName") },
+  gymclasses: { trainerId: rel("trainers", "trainerName") },
+  classbookings: {
+    classId: rel("gymclasses", "className"),
+    memberId: rel("members", "memberName"),
+  },
+  memberpayments: {
+    memberId: rel("members", "memberName"),
+    planId: rel("membershipplans", "planName"),
+  },
 
-  /* blog */
-  blogposts: { categoryId: rel("blogcategories", "categoryName") },
+  /* ------------------------------ blog ---------------------------- */
+  blogposts: {
+    categoryId: rel("blogcategories", "categoryName"),
+    authorId: rel("authors", "authorName"),
+  },
+  comments: { postId: rel("blogposts", "postTitle", "title") },
+  posttags: {
+    postId: rel("blogposts", "postTitle", "title"),
+    tagId: rel("tags", "tagName"),
+  },
 
-  /* portfolio */
+  /* --------------------------- portfolio -------------------------- */
   projects: { categoryId: rel("projectcategories", "categoryName") },
 
-  /* events */
+  /* ---------------------------- events ---------------------------- */
   events: { eventTypeId: rel("eventtypes", "eventTypeName") },
+  registrations: { eventId: rel("events", "eventTitle", "title") },
+  tickettypes: { eventId: rel("events", "eventTitle", "title") },
+  tickets: {
+    registrationId: via("registrations", { eventTitle: "eventTitle" }),
+    ticketTypeId: rel("tickettypes", "ticketTypeName"),
+  },
 
-  /* spa */
+  /* ------------------------------ ngo ----------------------------- */
+  donations: { causeId: rel("causes", "causeTitle", "title") },
+  donationreceipts: {
+    donationId: via("donations", {
+      donorName: "donorName",
+      causeTitle: "causeTitle",
+    }),
+  },
+  volunteerassignments: {
+    volunteerId: rel("volunteers", "volunteerName"),
+    roleId: rel("volunteerroles", "roleName"),
+    causeId: rel("causes", "causeTitle", "title"),
+  },
+
+  /* ------------------------------ spa ----------------------------- */
   services: { categoryId: rel("servicecategories", "categoryName") },
+  therapistavailability: { therapistId: rel("therapists", "therapistName") },
 
-  /* law firm */
+  /* --------------------------- law firm --------------------------- */
   attorneys: { practiceAreaId: rel("practiceareas", "practiceAreaName") },
   caseinquiries: { practiceAreaId: rel("practiceareas", "practiceAreaName") },
+  consultations: { attorneyId: rel("attorneys", "attorneyName") },
+  casedocuments: {
+    inquiryId: rel("caseinquiries", "clientName", "clientName"),
+  },
 
-  /* marketing */
+  /* -------------------------- marketing --------------------------- */
   casestudies: { serviceId: rel("marketingservices", "serviceName") },
   leads: { serviceId: rel("marketingservices", "serviceName") },
+  proposals: {
+    leadId: rel("leads", "leadName"), // marketing
+    requestId: rel("consultationrequests", "clientName"), // consulting
+    consultantId: rel("consultants", "consultantName"), // consulting
+  },
+  clientinvoices: { proposalId: rel("proposals", "proposalNo", "proposalNo") },
 
-  /* news */
+  /* ----------------------------- salon ---------------------------- */
+  salonbookings: {
+    serviceId: rel("salonservices", "serviceName"),
+    stylistId: rel("stylists", "stylistName"),
+  },
+  packageitems: {
+    packageId: rel("salonpackages", "packageName"),
+    serviceId: rel("salonservices", "serviceName"),
+  },
+  reviews: { stylistId: rel("stylists", "stylistName") },
+
+  /* ----------------------------- news ----------------------------- */
   articles: { categoryId: rel("newscategories", "categoryName") },
+  articletags: {
+    articleId: rel("articles", "articleTitle", "title"),
+    tagId: rel("newstags", "tagName"),
+  },
 
-  /* agriculture */
+  /* ---------------------------- finance --------------------------- */
+  financeapplications: { productId: rel("financeproducts", "productName") },
+  kycdocuments: {
+    applicationId: via("financeapplications", {
+      applicantName: "applicantName",
+      productName: "productName",
+    }),
+  },
+  transactions: {
+    applicationId: via("financeapplications", {
+      applicantName: "applicantName",
+      productName: "productName",
+    }),
+  },
+
+  /* -------------------------- agriculture ------------------------- */
   farmproducts: { categoryId: rel("cropcategories", "categoryName") },
+  farminquiries: { productId: rel("farmproducts", "productName") },
+  farmorderitems: {
+    orderId: rel("farmorders", "orderNo", "orderNo"),
+    productId: rel("farmproducts", "productName"),
+  },
 
-  /* mobile apps */
+  /* -------------------------- consulting -------------------------- */
+  consultationrequests: {
+    serviceId: rel("consultingservices", "serviceName"),
+    consultantId: rel("consultants", "consultantName"),
+  },
+  engagements: {
+    proposalId: via("proposals", {
+      proposalNo: "proposalNo",
+      consultantName: "consultantName",
+      clientName: "clientName",
+    }),
+  },
+
+  /* ---------------------------- pet care -------------------------- */
+  petappointments: {
+    serviceId: rel("petservices", "serviceName"),
+    veterinarianId: rel("veterinarians", "veterinarianName"),
+  },
+  petpayments: {
+    appointmentId: via("petappointments", {
+      petName: "petName",
+      ownerName: "ownerName",
+    }),
+  },
+
+  /* ---------------------------- daycare --------------------------- */
+  admissionenquiries: { programId: rel("daycareprograms", "programName") },
+  enrollments: { programId: rel("daycareprograms", "programName") },
+  daycarepayments: {
+    enrollmentId: via("enrollments", {
+      childName: "childName",
+      programName: "programName",
+    }),
+  },
+
+  /* ----------------------------- dental --------------------------- */
+  dentalappointments: {
+    serviceId: rel("dentalservices", "serviceName"),
+    dentistId: rel("dentists", "dentistName"),
+  },
+  treatmentplans: {
+    appointmentId: rel(
+      "dentalappointments",
+      "appointmentDate",
+      "appointmentDate",
+    ),
+    patientId: rel("dentalpatients", "patientName"),
+    dentistId: rel("dentists", "dentistName"),
+  },
+  dentalpayments: {
+    appointmentId: rel(
+      "dentalappointments",
+      "appointmentDate",
+      "appointmentDate",
+    ),
+    patientId: rel("dentalpatients", "patientName"),
+  },
+
+  /* -------------------------- mobile apps ------------------------- */
   mobileapps: { categoryId: rel("appcategories", "categoryName") },
+  appreviews: { appId: rel("mobileapps", "appName") },
+  downloads: { appId: rel("mobileapps", "appName") },
+  apppurchases: { appId: rel("mobileapps", "appName") },
 
-  /* streaming */
-  movies: { genreId: rel("genres", "genreName") },
-
-  /* gaming */
-  games: { categoryId: rel("gamecategories", "categoryName") },
-  teams: { gameId: rel("games", "gameTitle", "title") },
-  tournaments: { gameId: rel("games", "gameTitle", "title") },
-
-  /* jewelry / furniture / grocery / cafe */
-  jewelryproducts: { categoryId: rel("jewelrycategories", "categoryName") },
-  furnitureproducts: { categoryId: rel("furniturecategories", "categoryName") },
-  groceryproducts: { categoryId: rel("grocerycategories", "categoryName") },
-  cafeitems: { categoryId: rel("cafecategories", "categoryName") },
-
-  /* interior design */
+  /* ------------------------ interior design ----------------------- */
   designprojects: { serviceId: rel("designservices", "serviceName") },
+  designinquiries: { serviceId: rel("designservices", "serviceName") },
+  sitevisits: {
+    inquiryId: rel("designinquiries", "inquiryName"),
+    projectId: rel("designprojects", "projectTitle", "title"),
+  },
+  moodboards: { projectId: rel("designprojects", "projectTitle", "title") },
 
-  /* music */
+  /* ----------------------------- music ---------------------------- */
   albums: { artistId: rel("artists", "artistName") },
   tracks: {
     artistId: rel("artists", "artistName"),
@@ -324,24 +607,59 @@ const HYDRATION_RELATIONSHIPS = {
   },
   eventshows: { artistId: rel("artists", "artistName") },
 
-  /* dental / pet care / salon / consulting / daycare */
-  dentalappointments: {
-    serviceId: rel("dentalservices", "serviceName"),
-    dentistId: rel("dentists", "dentistName"),
+  /* --------------------------- streaming -------------------------- */
+  movies: { genreId: rel("genres", "genreName") },
+  watchlist: { movieId: rel("movies", "movieTitle", "title") },
+  episodes: { movieId: rel("movies", "movieTitle", "title") },
+  subscriptions: { planId: rel("subscriptionplans", "planName") },
+  watchhistory: {
+    movieId: rel("movies", "movieTitle", "title"),
+    episodeId: rel("episodes", "episodeTitle", "title"),
   },
-  petappointments: {
-    serviceId: rel("petservices", "serviceName"),
-    veterinarianId: rel("veterinarians", "veterinarianName"),
+
+  /* ----------------------------- gaming --------------------------- */
+  games: { categoryId: rel("gamecategories", "categoryName") },
+  teams: { gameId: rel("games", "gameTitle", "title") },
+  tournaments: { gameId: rel("games", "gameTitle", "title") },
+  players: { teamId: rel("teams", "teamName") },
+  teamrosters: {
+    teamId: rel("teams", "teamName"),
+    playerId: rel("players", "playerName", "gamerTag"),
   },
-  salonbookings: {
-    serviceId: rel("salonservices", "serviceName"),
-    stylistId: rel("stylists", "stylistName"),
+  matches: {
+    tournamentId: rel("tournaments", "tournamentTitle", "title"),
+    teamAId: rel("teams", "teamAName"),
+    teamBId: rel("teams", "teamBName"),
   },
-  consultationrequests: {
-    serviceId: rel("consultingservices", "serviceName"),
-    consultantId: rel("consultants", "consultantName"),
+  matchresults: {
+    matchId: via("matches", {
+      tournamentTitle: "tournamentTitle",
+      teamAName: "teamAName",
+      teamBName: "teamBName",
+      matchRound: "round",
+      matchDate: "matchDate",
+    }),
+    winningTeamId: rel("teams", "winningTeamName"),
   },
-  admissionenquiries: { programId: rel("daycareprograms", "programName") },
+
+  /* -------------- jewelry / furniture / grocery / cafe ------------ */
+  jewelryproducts: { categoryId: rel("jewelrycategories", "categoryName") },
+  jewelryinquiries: { productId: rel("jewelryproducts", "productName") },
+  jewelryorderitems: { orderId: rel("jewelryorders", "orderNo", "orderNo") },
+  furnitureproducts: { categoryId: rel("furniturecategories", "categoryName") },
+  customorders: { productId: rel("furnitureproducts", "productName") },
+  furnitureorderitems: {
+    orderId: rel("furnitureorders", "orderNo", "orderNo"),
+  },
+  deliveries: { orderId: rel("furnitureorders", "orderNo", "orderNo") },
+  groceryproducts: { categoryId: rel("grocerycategories", "categoryName") },
+  groceryorders: { slotId: rel("deliveryslots", "deliverySlot", "slotLabel") },
+  groceryorderitems: { orderId: rel("groceryorders", "orderNo", "orderNo") },
+  cafeitems: { categoryId: rel("cafecategories", "categoryName") },
+  cafeorders: {
+    bookingId: rel("tablebookings", "bookingDate", "bookingDate"),
+  },
+  cafeorderitems: { orderId: rel("cafeorders", "orderNo", "orderNo") },
 };
 
 /* Statuses that should never be shown on a public page. */
@@ -374,17 +692,21 @@ const normalizeResourceKey = (value) =>
     .replace(/[^a-zA-Z0-9]/g, "")
     .toLowerCase();
 
+// Same lookup rules as resolveEntity: ignore case and punctuation, so a
+// template using data-entity="Subjects" still gets its relationships.
+const RELATIONSHIPS_BY_KEY = Object.fromEntries(
+  Object.entries(HYDRATION_RELATIONSHIPS).map(([key, value]) => [
+    normalizeResourceKey(key),
+    value,
+  ]),
+);
+
 const resolveEntity = (entity, siteData = {}) => {
   const aliases = {
     categories: "productcategories",
   };
 
   const requested = normalizeResourceKey(entity);
-
-  // Exact match first.
-  if (Array.isArray(siteData[entity])) {
-    return siteData[entity];
-  }
 
   // Existing aliases.
   const alias = aliases[entity];
@@ -393,6 +715,7 @@ const resolveEntity = (entity, siteData = {}) => {
     return siteData[alias];
   }
 
+  // Case-insensitive resource matching.
   // Case-insensitive resource matching.
   const matchedKey = Object.keys(siteData).find(
     (key) => normalizeResourceKey(key) === requested,
@@ -456,12 +779,12 @@ const formatValue = (value, format, element) => {
   return value;
 };
 
-/* Relationship maps */
+/* Relationship maps (keyed by normalized resource name) */
 const createEntityMaps = (siteData) => {
   const maps = {};
   Object.entries(siteData).forEach(([entity, records]) => {
     if (!Array.isArray(records)) return;
-    maps[entity] = new Map(
+    maps[normalizeResourceKey(entity)] = new Map(
       records.map((record) => [String(record.id), record]),
     );
   });
@@ -471,12 +794,25 @@ const createEntityMaps = (siteData) => {
   return maps;
 };
 
-/* Entity enrichment */
-const enrichEntity = (entity, item, maps) => {
+/* Entity enrichment
+ * Related records are enriched one level deep (MAX_RELATION_DEPTH) so a
+ * relationship can copy a name the related record got from its own lookups.
+ * The depth limit also makes circular relationships impossible.
+ */
+const MAX_RELATION_DEPTH = 1;
+
+const enrichEntity = (entity, item, maps, depth = 0) => {
   const result = { ...item };
-  const relationships = HYDRATION_RELATIONSHIPS[entity] || {};
+  const relationships =
+    RELATIONSHIPS_BY_KEY[normalizeResourceKey(entity)] || {};
   Object.entries(relationships).forEach(([foreignKey, config]) => {
-    const related = maps[config.entity]?.get(String(item[foreignKey]));
+    const found = maps[normalizeResourceKey(config.entity)]?.get(
+      String(item[foreignKey]),
+    );
+    const related =
+      found && depth < MAX_RELATION_DEPTH
+        ? enrichEntity(config.entity, found, maps, depth + 1)
+        : found;
     if (related) {
       Object.entries(config.fields || {}).forEach(
         ([targetField, sourceField]) => {
@@ -733,8 +1069,10 @@ const hydrateContainer = (container, siteData, maps, baseUrl = "") => {
       record.isApproved === 0 ||
       record.approved === false ||
       record.approved === 0;
-    return !hiddenByApproval &&
-      !HIDDEN_STATUSES.has(String(record.status ?? "").toLowerCase());
+    return (
+      !hiddenByApproval &&
+      !HIDDEN_STATUSES.has(String(record.status ?? "").toLowerCase())
+    );
   });
 
   holder.replaceChildren();
