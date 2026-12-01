@@ -562,7 +562,7 @@ const saveSlide = async (event) => {
                 fullWidth
                 size="small"
                 sx={{ flex: 1 }}
-                helperText="Width e.g 1920"
+                helperText="Responsive max width; largest active value is used."
               />
               <TextField
                 label="height"
@@ -573,7 +573,7 @@ const saveSlide = async (event) => {
                 fullWidth
                 size="small"
                 sx={{ flex: 1 }}
-                helperText="height e.g 600"
+                helperText="Frame height; largest active value is used."
               />
             </Stack>
 

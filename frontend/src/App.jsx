@@ -89,7 +89,7 @@ function App() {
             <Route path="/myaccount" element={<Myaccount />} />
             <Route path="/templates" element={<Template />} />
             <Route path="/payment" element={<Payment />} />
-             <Route path="/mysite" element={<MySite />} />
+            <Route path="/mysite" element={<MySite />} />
           </Route>
         </Route>
 
@@ -104,7 +104,8 @@ function App() {
             <Route path="theme" element={<AddTheme />} />
             <Route path="page" element={<AddPages />} />
             <Route path="templates" element={<AddTemplate />} />
-            <Route path="templates/:templateId/edit"
+            <Route
+              path="templates/:templateId/edit"
               element={<AddTemplate />}
             />
             <Route path="category" element={<AddCategory />} />

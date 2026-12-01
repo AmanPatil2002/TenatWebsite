@@ -963,52 +963,106 @@ const renderGallery = (items, baseUrl = "") => {
 /* Render slider */
 const SLIDER_MARKER = /<!--\s*SITE_SLIDER\s*-->/i;
 
-const renderSlider = (items, baseUrl = "") => {
+const toDim = (val, fallback) => {
+  const n = parseInt(val, 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+export const renderSlider = (items, resolveImage, escapeHtml) => {
   if (!Array.isArray(items)) return "";
 
-  const slides = items
-    .filter(
-      (item) =>
-        resolveMediaImage(item.imageUrl, baseUrl) &&
-        String(item.status ?? "active").toLowerCase() !== "inactive",
-    )
-    .sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0))
+  const valid = items
+    .filter((item) => {
+      if (!item) return false;
+      const status = String(item.status ?? "active").toLowerCase();
+      const isApproved = item.isApproved ?? item.approved ?? true;
+      return status !== "inactive" && status !== "disabled" && isApproved !== false && isApproved !== 0;
+    })
     .map((item) => {
-      const title = item.title || "Site slide";
-      const imageUrl = resolveMediaImage(item.imageUrl, baseUrl);
+      const src = resolveImage(item.imageUrl);
+      const sortOrder = Number(
+        item?.sortOrder ?? item?.displayOrder ?? item?.order ?? 0,
+      );
+      const w = toDim(item.width, 1920);
+      const h = toDim(item.height, 600);
+      return {
+        ...item,
+        src,
+        sortOrder,
+        width: w,
+        height: h,
+      };
+    })
+    .filter((item) => item.src)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
-      const w = Number(item.width);
-      const h = Number(item.height);
-      const hasSize =
-        Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0;
-      const slideStyle = hasSize ? `aspect-ratio:${w} / ${h};height:auto;` : "";
+  if (!valid.length) return "";
 
-      return `<div class="site-slide" style="${slideStyle}"><img src="${escapeHtml(
-        imageUrl,
-      )}" alt="${escapeHtml(title)}" loading="lazy" /><span>${escapeHtml(
-        title,
-      )}</span></div>`;
-    });
+  const n = valid.length;
+  const secondsPerSlide = 3;
+  const duration = n * secondsPerSlide;
+  const totalCount = n > 1 ? n + 1 : n;
+  const sliderWidth = Math.max(...valid.map((item) => item.width));
+  const sliderHeight = Math.max(...valid.map((item) => item.height));
 
-  if (!slides.length) return "";
+  const slides = [
+    ...valid.map((item, index) => {
+      const title = item.title || `Slide ${index + 1}`;
+      const widthPct = 100 / totalCount;
+      return `<figure class="site-slide" style="flex: 0 0 ${widthPct}%; width: ${widthPct}%; height: ${sliderHeight}px;"><img src="${escapeHtml(item.src)}" alt="${escapeHtml(title)}" width="${item.width}" height="${item.height}" loading="eager" decoding="async"${index === 0 ? ' fetchpriority="high"' : ""} /><figcaption>${escapeHtml(title)}</figcaption></figure>`;
+    }),
+    (() => {
+      const item = valid[0];
+      const title = item.title || `Slide 1`;
+      const widthPct = 100 / totalCount;
+      return `<figure class="site-slide" style="flex: 0 0 ${widthPct}%; width: ${widthPct}%; height: ${sliderHeight}px;" aria-hidden="true"><img src="${escapeHtml(item.src)}" alt="" width="${item.width}" height="${item.height}" loading="lazy" decoding="async" /><figcaption>${escapeHtml(title)}</figcaption></figure>`;
+    })(),
+  ];
 
-  const n = slides.length;
-  const animation =
-    n > 1 ? `animation: siteSlider ${n * 5}s linear infinite;` : "";
-  const keyframes =
+  const animationName = "tenant-site-slider";
+  
+  // Each slide holds for (secondsPerSlide - transitionDuration) and transitions for transitionDuration.
+  const transitionDuration = 0.5; // seconds
+  const holdDuration = secondsPerSlide - transitionDuration;
+  const keyframes = ["0% { transform: translateX(0); }"];
+
+  for (let index = 1; index <= n; index++) {
+    const startHold = (((index - 1) * secondsPerSlide) / duration) * 100;
+    const endHold = startHold + (holdDuration / duration) * 100;
+    const endTransition = ((index * secondsPerSlide) / duration) * 100;
+
+    const pos = -((index - 1) / totalCount) * 100;
+    const nextPos = -(index / totalCount) * 100;
+
+    keyframes.push(`
+      ${startHold.toFixed(2)}% { transform: translateX(${pos}%); }
+      ${endHold.toFixed(2)}% { transform: translateX(${pos}%); }
+      ${endTransition.toFixed(2)}% { transform: translateX(${nextPos}%); }
+    `);
+  }
+
+  // Last frame to loop
+  keyframes.push(`100% { transform: translateX(${- (n / totalCount) * 100}%); }`);
+
+  const animationStyle =
     n > 1
-      ? `@keyframes siteSlider { ${Array.from({ length: n }, (_, i) => {
-          const pct = (i / n) * 100;
-          const nextPct = ((i + 1) / n) * 100;
-          return `${pct.toFixed(2)}% { transform: translateX(-${i * 100}%); } ${(
-            nextPct - 0.01
-          ).toFixed(2)}% { transform: translateX(-${i * 100}%); }`;
-        }).join(" ")} 100% { transform: translateX(-${(n - 1) * 100}%); } }`
+      ? `
+        <style>
+          @keyframes ${animationName} {
+            ${keyframes.join("\n")}
+          }
+        </style>
+      `
       : "";
 
-  return `<section class="site-home-slider" aria-label="Image slider"><div class="site-slider-track" style="${animation}">${slides.join(
+  const trackStyle =
+    n > 1
+      ? `--slide-count: ${totalCount}; width: ${totalCount * 100}%; animation: ${animationName} ${duration}s linear infinite;`
+      : `--slide-count: 1; width: 100%;`;
+
+  return `${animationStyle}<section class="site-home-slider" aria-label="Image slider" style="max-width: ${sliderWidth}px;"><div class="site-slider-track" style="${trackStyle}">${slides.join(
     "",
-  )}</div></section>${keyframes ? `<style>${keyframes}</style>` : ""}`;
+  )}</div></section>`;
 };
 
 /* Recursive hydration */
@@ -1216,7 +1270,19 @@ export function buildPageBody({
   const isHome = /home/i.test(pageTitle || "");
   const isGallery = /gall[ae]ry/i.test(pageTitle || "");
 
-  const sliderHtml = renderSlider(safeSlides, baseUrl);
+  // Resolve image URLs similar to the live site
+  const resolveImage = (url) => {
+    if (typeof url !== "string") return "";
+    if (url.startsWith("/uploads/"))
+      return baseUrl ? `${String(baseUrl).replace(/\/$/, "")}${url}` : url;
+    return /^https?:\/\/\S+$/i.test(url) ? url : "";
+  };
+
+  const sliderHtml = renderSlider(
+    safeSlides,
+    (url) => resolveMediaImage(url, baseUrl),
+    escapeHtml,
+  );
 
   // Hydrate the page's [data-entity] tables; each one is wrapped for round-trip.
   const pageHtml =
@@ -1266,7 +1332,11 @@ export function buildPageSrcDoc({
   const isHome = /home/i.test(pageTitle || "");
   const isGallery = /gall[ae]ry/i.test(pageTitle || "");
 
-  const sliderHtml = renderSlider(safeSlides);
+  const sliderHtml = renderSlider(
+    safeSlides,
+    (url) => resolveMediaImage(url),
+    escapeHtml,
+  );
 
   // Hydrate the page's [data-entity] tables BEFORE injecting into iframe
   const pageHtml =
@@ -1343,9 +1413,12 @@ export function buildPageSrcDoc({
         themeConfig?.borderRadius || "12px"
       }; background: #f0f0f0; }
       .site-slider-track { display: flex; width: 100%; }
-      .site-slide { position: relative; flex: 0 0 100%; height: clamp(220px, 42vw, 520px); }
+      @media (hover: hover) {
+        .site-home-slider:hover .site-slider-track { animation-play-state: paused !important; }
+      }
+      .site-slide { position: relative; flex: 0 0 100%; aspect-ratio: 21 / 9; overflow: hidden; }
       .site-slide img { width: 100%; height: 100%; object-fit: cover; }
-      .site-slide span { position: absolute; inset: auto 0 0; padding: 18px 22px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.7)); font-size: 1.15rem; text-align: left; }
+      .site-slide span, .site-slide figcaption { position: absolute; inset: auto 0 0; display: flex; align-items: center; justify-content: center; padding: 18px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.7)); font-size: 1.15rem; text-align: center; }
       .site-gallery { margin-top: 32px; }
       .site-gallery-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
       .site-gallery figure { margin: 0; overflow: hidden; border-radius: ${

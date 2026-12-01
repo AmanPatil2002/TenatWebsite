@@ -202,10 +202,66 @@ const isSafeExternalUrl = (value) => {
   }
 };
 
-const resolveMediaImage = (url) => {
-  if (typeof url !== "string") return "";
-  if (url.startsWith("/uploads/")) return `${API_URL}${url}`;
-  return /^https?:\/\/\S+$/i.test(url) ? url : "";
+const getMediaArray = (payload, keys = []) => {
+  if (Array.isArray(payload)) return payload;
+
+  if (!payload || typeof payload !== "object") {
+    return [];
+  }
+
+  for (const key of keys) {
+    if (Array.isArray(payload[key])) {
+      return payload[key];
+    }
+  }
+
+  // Handle nested API response formats.
+  for (const key of ["data", "result", "media"]) {
+    if (payload[key] && payload[key] !== payload) {
+      const result = getMediaArray(payload[key], keys);
+
+      if (result.length) return result;
+    }
+  }
+
+  return [];
+};
+
+const normalizeMediaItems = (items) => {
+  if (!Array.isArray(items)) return [];
+
+  return items.map((item) => ({
+    ...item,
+    imageUrl:
+      item.imageUrl ??
+      item.image_url ??
+      item.imagePath ??
+      item.image ??
+      item.photoUrl ??
+      item.fileUrl ??
+      "",
+  }));
+};
+
+const getMediaItems = (payload, names) =>
+  normalizeMediaItems(getMediaArray(payload, names));
+
+const resolveMediaImage = (value) => {
+  if (typeof value !== "string") return "";
+
+  const raw = value.trim().replace(/\\/g, "/");
+
+  if (!raw) return "";
+
+  // Already an absolute image URL.
+  if (/^https?:\/\//i.test(raw)) {
+    return raw;
+  }
+
+  // Normalize relative paths (assume served from API domain).
+  const path = raw.startsWith("/") ? raw : `/${raw}`;
+
+  return `${String(API_URL).replace(/\/+$/, "")}${path}`;
 };
 
 const renderGallery = (items) => {
@@ -228,38 +284,6 @@ const renderGallery = (items) => {
   if (!cards) return "";
   return `<section class="site-gallery" aria-labelledby="site-gallery-title"><h2 id="site-gallery-title" class="site-visually-hidden">Gallery</h2><div class="site-gallery-grid">${cards}</div></section>`;
 };
-
-// const renderSlider = (items) => {
-//   if (!Array.isArray(items)) return "";
-//   const slides = items
-//     .filter((item) => resolveMediaImage(item.imageUrl))
-//     .map((item, index) => {
-//       const title = item.title || `Slide ${index + 1}`;
-//       const loading = index === 0 ? "eager" : "lazy";
-//       const fetchPriority = index === 0 ? ' fetchpriority="high"' : "";
-//       return `<figure class="site-slide"><img src="${escapeHtml(resolveMediaImage(item.imageUrl))}" alt="${escapeHtml(title)}" width="1600" height="900" loading="${loading}" decoding="async"${fetchPriority} /><figcaption>${escapeHtml(title)}</figcaption></figure>`;
-//     });
-
-//   if (!slides.length) return "";
-//   const hasMotion = slides.length > 1;
-//   const animation = hasMotion
-//     ? `animation: siteSlider ${slides.length * 5}s ease-in-out infinite;`
-//     : "";
-//   const keyframes = hasMotion
-//     ? `@keyframes siteSlider { ${slides
-//         .map((_, index) => {
-//           const start = (index / slides.length) * 100;
-//           const holdEnd =
-//             index === slides.length - 1
-//               ? 100
-//               : ((index + 1) / slides.length) * 100 - 1;
-//           return `${start}% , ${holdEnd}% { transform: translateX(-${index * 100}%); }`;
-//         })
-//         .join(" ")} }`
-//     : "";
-
-//   return `<section class="site-home-slider" aria-label="Featured images"><button class="site-slider-pause" type="button" aria-pressed="false"${hasMotion ? "" : " hidden"}>Pause slideshow</button><div class="site-slider-track"${animation ? ` style="${animation}"` : ""}>${slides.join("")}</div></section><style>${keyframes}</style>`;
-// };
 
 const SLIDER_MARKER = /<!--\s*SITE_SLIDER\s*-->/i;
 
@@ -345,40 +369,32 @@ const SITE_IFRAME_UX_SCRIPT = `
 
   const slider = document.querySelector('.site-home-slider');
   const sliderTrack = slider?.querySelector('.site-slider-track');
-  const pauseButton = slider?.querySelector('.site-slider-pause');
-  if (sliderTrack && pauseButton) {
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reducedMotion) {
-      sliderTrack.style.animation = 'none';
-      pauseButton.hidden = true;
-    } else {
-      pauseButton.addEventListener('click', () => {
-        const paused = sliderTrack.style.animationPlayState === 'paused';
-        sliderTrack.style.animationPlayState = paused ? 'running' : 'paused';
-        pauseButton.setAttribute('aria-pressed', String(!paused));
-        pauseButton.textContent = paused ? 'Pause slideshow' : 'Play slideshow';
-      });
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) sliderTrack.style.animationPlayState = 'paused';
-      });
-    }
+  if (slider && sliderTrack) {
+    const updateSliderPlayback = () => {
+      sliderTrack.style.animationPlayState =
+        document.hidden || slider.matches(':hover') ? 'paused' : 'running';
+    };
+    slider.addEventListener('mouseenter', updateSliderPlayback);
+    slider.addEventListener('mouseleave', updateSliderPlayback);
+    document.addEventListener('visibilitychange', updateSliderPlayback);
+    updateSliderPlayback();
   }
 
   document.querySelectorAll('a[target="_blank"]').forEach((link) => {
     link.setAttribute('rel', 'noopener noreferrer');
   });
-  document.querySelectorAll('img').forEach((image, index) => {
-    if (!image.hasAttribute('alt')) image.setAttribute('alt', '');
-    image.decoding = 'async';
-    if (!image.hasAttribute('loading') && index > 0) image.loading = 'lazy';
-    const setDimensions = () => {
-      if (!image.hasAttribute('width') && image.naturalWidth) image.width = image.naturalWidth;
-      if (!image.hasAttribute('height') && image.naturalHeight) image.height = image.naturalHeight;
-      scheduleHeight();
-    };
-    if (image.complete) setDimensions();
-    else image.addEventListener('load', setDimensions, { once: true });
-  });
+ document.querySelectorAll('img').forEach((image, index) => {
+  if (!image.hasAttribute('alt')) image.setAttribute('alt', '');
+  image.decoding = 'async';
+  if (!image.hasAttribute('loading') && index > 0) image.loading = 'lazy';
+  const setDimensions = () => {
+    if (!image.hasAttribute('width') && image.naturalWidth) image.width = image.naturalWidth;
+    if (!image.hasAttribute('height') && image.naturalHeight) image.height = image.naturalHeight;
+    scheduleHeight();
+  };
+  if (image.complete) setDimensions();
+  else image.addEventListener('load', setDimensions, { once: true });
+});
 
   if ('ResizeObserver' in window) {
     const resizeObserver = new ResizeObserver(scheduleHeight);
@@ -906,17 +922,36 @@ const buildSrcDoc = ({
   const isHome = /home/i.test(pageTitle);
   const isGallery = /gall[ae]ry/i.test(pageTitle);
 
-  const sliderHtml = isHome
-    ? renderSlider(slides, resolveMediaImage, escapeHtml)
-    : "";
   // Hydrate the page's [data-entity] tables BEFORE injecting into iframe
   const pageHtml =
     hydrateSiteData(html, siteData) || "<p>This page has no content yet.</p>";
 
-  const bodyHtml = SLIDER_MARKER.test(pageHtml)
-    ? pageHtml.replace(SLIDER_MARKER, () => sliderHtml)
-    : `${sliderHtml}${pageHtml}`;
+  const hasSliderMarker = SLIDER_MARKER.test(pageHtml);
+  const sliderHtml = (isHome || hasSliderMarker)
+    ? renderSlider(slides, resolveMediaImage, escapeHtml)
+    : "";
 
+  const bodyHtml = hasSliderMarker
+    ? pageHtml.replace(SLIDER_MARKER, () => sliderHtml)
+    : isHome
+      ? `${sliderHtml}${pageHtml}`
+      : pageHtml;
+  // TEMP DIAGNOSTIC — remove after fixing
+  console.log("[slider] raw rows:", slides);
+  console.log(
+    "[slider] resolved:",
+    (slides || []).map((s) => ({
+      id: s?.id,
+      raw: s?.imageUrl,
+      resolved: resolveMediaImage(s?.imageUrl),
+    })),
+  );
+  console.log(
+    "[slider] pageTitle:",
+    pageTitle,
+    "isHome:",
+    /home/i.test(pageTitle || ""),
+  );
   return `<!DOCTYPE html>
 <html>
   <head>
@@ -977,12 +1012,78 @@ const buildSrcDoc = ({
       [data-form-status][data-state="error"] { color: #b91c1c; }
       [data-form-status][data-state="success"] { color: #166534; }
 
-      .site-home-slider { position: relative; width: 100%; margin: 22px auto 28px; overflow: hidden; border-radius: ${themeConfig.borderRadius || "12px"}; background: #f0f0f0; }
-      .site-slider-track { display: flex; width: 100%; will-change: transform; }
-      .site-slider-pause { position: absolute; z-index: 2; top: 12px; right: 12px; min-height: 40px; padding: 8px 12px; background: rgba(0, 0, 0, .78); color: #fff; }
-      .site-slide { position: relative; flex: 0 0 100%; margin: 0; aspect-ratio: var(--slide-ratio, 16 / 9); min-height: 160px; }
-      .site-slide img { display: block; width: 100%; height: 100%; object-fit: cover; }
-      .site-slide figcaption { position: absolute; inset: auto 0 0; padding: 38px 22px 18px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.78)); font-size: 1.15rem; text-align: left; }
+      
+/* Main slider container */
+.site-home-slider {
+  position: relative;
+  width: 100%;
+  margin: 22px auto 28px;
+  overflow: hidden;
+  border-radius: ${themeConfig.borderRadius || "12px"};
+  background: #f0f0f0;
+}
+
+/* Visible slider viewport */
+.site-slider-viewport {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* Horizontal slider track */
+.site-slider-track {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  will-change: transform;
+}
+
+@media (hover: hover) {
+  .site-home-slider:hover .site-slider-track {
+    animation-play-state: paused !important;
+  }
+}
+
+/* Each slide occupies the entire viewport */
+.site-slide {
+  position: relative;
+  margin: 0;
+  overflow: hidden;
+}
+
+/* Slide image */
+.site-slide img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+/* Image caption */
+.site-slide figcaption {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px;
+  color: #fff;
+  background: linear-gradient(
+    transparent,
+    rgba(0, 0, 0, 0.78)
+  );
+  font-size: 1.15rem;
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .site-slide figcaption {
+    padding: 14px;
+    font-size: 1rem;
+  }
+}
+
       .site-gallery { margin-top: 32px; }
       .site-gallery-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
       .site-gallery figure { min-width: 0; margin: 0; overflow: hidden; border-radius: ${themeConfig.borderRadius || "10px"}; background: var(--site-header-bg); }
@@ -995,14 +1096,11 @@ const buildSrcDoc = ({
         .site-page { padding: 12px; }
         
         .site-slide figcaption { padding: 32px 14px 14px; font-size: 1rem; }
-        .site-slider-pause { top: 8px; right: 8px; }
         table { display: block; overflow-x: auto; overscroll-behavior-inline: contain; }
       }
       @media (prefers-reduced-motion: reduce) {
         html { scroll-behavior: auto; }
-        *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-        .site-slider-track { animation: none !important; transform: none !important; }
-        .site-slider-pause { display: none; }
+        *:not(.site-slider-track), *:not(.site-slider-track)::before, *:not(.site-slider-track)::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
         .site-gallery figure:hover img { transform: none; }
       }
       @media (forced-colors: active) {
@@ -1130,14 +1228,7 @@ function NavItem({ p, pages, activeId, onNavigate, theme }) {
   );
 }
 
-function SiteHeader({
-  header,
-  siteName,
-  pages,
-  activeId,
-  onNavigate,
-  theme,
-}) {
+function SiteHeader({ header, siteName, pages, activeId, onNavigate, theme }) {
   const logo = resolveMediaImage(header?.logoUrl);
   const title = header?.siteTitle || siteName;
 
@@ -1232,7 +1323,11 @@ function SiteHeader({
           <Stack
             direction="row"
             spacing={1}
-            sx={{ flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end" }}
+            sx={{
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "flex-end",
+            }}
           >
             {pages
               .filter(
@@ -1651,19 +1746,17 @@ export default function Site() {
         setPages(list);
         setThemeConfig(themeRes.data);
 
-        const news = Array.isArray(mediaRes.data?.news)
-          ? mediaRes.data.news
-          : [];
+        const mediaPayload = mediaRes.data;
+        const news = getMediaItems(mediaPayload, ["news", "items"]);
+        const galleries = getMediaItems(mediaPayload, ["galleries", "gallery"]);
+        const slider = getMediaItems(mediaPayload, ["slider", "sliders", "slides"]);
+
         setNewsIndex(0);
         setNewsOpen(news.length > 0);
         setMedia({
           news,
-          galleries: Array.isArray(mediaRes.data?.galleries)
-            ? mediaRes.data.galleries
-            : [],
-          slider: Array.isArray(mediaRes.data?.slider)
-            ? mediaRes.data.slider
-            : [],
+          galleries,
+          slider,
         });
 
         // Fetch site data resources.

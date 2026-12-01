@@ -184,10 +184,7 @@ export default function SiteAdminManagePages() {
     const id = Number(page?.parentId);
     return !id || id === 0;
   };
-  const parentPages = useMemo(
-    () => pages.filter(isRootPage),
-    [pages],
-  );
+  const parentPages = useMemo(() => pages.filter(isRootPage), [pages]);
   const childPages = useMemo(
     () => pages.filter((page) => !isRootPage(page)),
     [pages],
@@ -209,6 +206,95 @@ export default function SiteAdminManagePages() {
       doc
         .querySelectorAll('style[data-tenat-theme="1"]')
         .forEach((n) => n.remove());
+
+      // Get the number of slides from the editor content to generate keyframes
+      // Generate separate keyframes for every slider.
+      // This prevents multiple sliders from overwriting each other's animation.
+      const sliderTracks = Array.from(
+        doc.querySelectorAll(".site-slider-track"),
+      );
+
+      const keyframesCss = sliderTracks
+        .map((track, index) => {
+          const slideCount = track.querySelectorAll(".site-slide").length;
+
+          if (slideCount <= 1) return "";
+
+          // Give every slider a unique animation name.
+          const animationName = `tenant-site-slider-${index + 1}`;
+
+          // Preserve its existing duration where available.
+          const durationMatch = (track.style.animation || "").match(
+            /(?:^|\s)(\d*\.?\d+)(ms|s)(?=\s|$)/i,
+          );
+
+          const duration =
+            track.style.animationDuration ||
+            durationMatch?.[0]?.trim() ||
+            `${slideCount * 5}s`;
+
+          track.style.animationName = animationName;
+          track.style.animationDuration = duration;
+          track.style.removeProperty("animation-play-state");
+          track.style.width = `${slideCount * 100}%`;
+          track.querySelectorAll(".site-slide").forEach((slide) => {
+            slide.style.flex = `0 0 ${100 / slideCount}%`;
+            slide.style.width = `${100 / slideCount}%`;
+          });
+
+          // Generate keyframes using the actual number of slides.
+          const frames = [];
+
+          for (let i = 0; i < slideCount; i++) {
+            const start = (i / slideCount) * 100;
+            const end = ((i + 1) / slideCount) * 100 - 0.01;
+
+            frames.push(`
+        ${start.toFixed(3)}% {
+          transform: translateX(-${i * 100}%);
+        }
+
+        ${end.toFixed(3)}% {
+          transform: translateX(-${i * 100}%);
+        }
+      `);
+          }
+
+          frames.push(`
+      100% {
+        transform: translateX(-${(slideCount - 1) * 100}%);
+      }
+    `);
+
+          return `
+      @keyframes ${animationName} {
+        ${frames.join("\n")}
+      }
+    `;
+        })
+        .join("\n");
+      // let keyframesCss = "";
+      // sliderTracks.forEach((track) => {
+      //   const animationMatch = track.style.animation.match(
+      //     /siteSlider\s+([\d.]+)s/,
+      //   );
+      //   if (animationMatch) {
+      //     const duration = parseFloat(animationMatch[1]);
+      //     const slideCount = Math.round(duration / 5);
+      //     if (slideCount > 1) {
+      //       const n = slideCount;
+      //       const frames = Array.from({ length: n }, (_, i) => {
+      //         const pct = (i / n) * 100;
+      //         const nextPct = ((i + 1) / n) * 100;
+      //         return `${pct.toFixed(2)}% { transform: translateX(-${i * 100}%); } ${(
+      //           nextPct - 0.01
+      //         ).toFixed(2)}% { transform: translateX(-${i * 100}%); }`;
+      //       }).join(" ");
+      //       keyframesCss += `@keyframes siteSlider { ${frames} 100% { transform: translateX(-${(n - 1) * 100}%); } } `;
+      //     }
+      //   }
+      // });
+
       const style = doc.createElement("style");
       style.setAttribute("data-tenat-theme", "1");
       style.textContent = `
@@ -244,21 +330,30 @@ export default function SiteAdminManagePages() {
           background: #f0f0f0;
         }
         .site-slider-track { display: flex; width: 100%; }
+        @media (hover: hover) {
+          .site-home-slider:hover .site-slider-track { animation-play-state: paused !important; }
+        }
         .site-slide {
           position: relative;
           flex: 0 0 100%;
-          height: clamp(220px, 42vw, 520px);
+          aspect-ratio: 21 / 9;
+          overflow: hidden;
         }
         .site-slide img { width: 100%; height: 100%; object-fit: cover; }
-        .site-slide span {
+        .site-slide span,
+        .site-slide figcaption {
           position: absolute;
           inset: auto 0 0;
-          padding: 18px 22px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 18px;
           color: #fff;
           background: linear-gradient(transparent, rgba(0,0,0,.7));
           font-size: 1.15rem;
-          text-align: left;
+          text-align: center;
         }
+        ${keyframesCss}
       `;
       doc.head.appendChild(style);
       editor.document.getBody().setStyles({ backgroundColor: bg, color: fg });
@@ -352,17 +447,28 @@ export default function SiteAdminManagePages() {
         const sectionsPayload = getResult(sectionsRes, "data sections");
         const headersPayload = getResult(headersRes, "headers");
 
-        const sliderList = getArrayResponse(sliderPayload, [
-          "sliders",
-          "items",
-          "data",
-        ]);
+        const sliderList = 
+          getArrayResponse(sliderPayload, [
+            "slider",
+            "sliders",
+            "slides",
+            "items",
+            "rows",
+            "records",
+            "data",
+          ]);
+       
 
-        const galleryList = getArrayResponse(galleryPayload, [
-          "galleries",
-          "items",
-          "data",
-        ]);
+        const galleryList = 
+          getArrayResponse(galleryPayload, [
+            "galleries",
+            "gallery",
+            "items",
+            "rows",
+            "records",
+            "data",
+          ]);
+       
 
         const sections = getArrayResponse(sectionsPayload, [
           "resources",
@@ -503,14 +609,32 @@ export default function SiteAdminManagePages() {
   // editorInitData is intentionally read from the latest render scope here and
   // is deliberately excluded from the deps array.
   useEffect(() => {
-    if (!editorRef.current) return;
+    const editor = editorRef.current;
+
+    if (!editor) return;
+
     const nextData = creating ? "" : editorInitData;
+
     try {
-      editorRef.current.setData(nextData || "");
-    } catch {
-      // editor not ready yet; initData prop will handle initial load
+      editor.setData(nextData || "", () => {
+        // Run after CKEditor has finished loading the new HTML.
+        if (editorRef.current === editor) {
+          applyTheme(editor);
+        }
+      });
+    } catch (error) {
+      console.error("[ManagePages] Could not update editor data:", error);
     }
-  }, [selectedId, creating]);
+  }, [selectedId, creating, applyTheme, resourcesReady]);
+  // useEffect(() => {
+  //   if (!editorRef.current) return;
+  //   const nextData = creating ? "" : editorInitData;
+  //   try {
+  //     editorRef.current.setData(nextData || "");
+  //   } catch {
+  //     // editor not ready yet; initData prop will handle initial load
+  //   }
+  // }, [selectedId, creating]);
 
   const movePage = async (index, offset) => {
     const targetIndex = index + offset;
@@ -553,10 +677,23 @@ export default function SiteAdminManagePages() {
   };
 
   const savePage = async () => {
-    if (!title.trim() || !content.trim()) {
+    if (dehydrateTimer.current) {
+      clearTimeout(dehydrateTimer.current);
+      dehydrateTimer.current = null;
+    }
+
+    const pageContent = editorRef.current
+      ? dehydrate(editorRef.current.getData())
+      : content;
+
+    setContent(pageContent);
+
+    if (!title.trim() || !pageContent.trim()) {
       setError("Enter a page title and content before saving.");
       return;
     }
+
+    // Keep your existing saving logic below.
 
     setSaving(true);
     setError("");
@@ -567,7 +704,7 @@ export default function SiteAdminManagePages() {
           pagesUrl,
           {
             title,
-            page: content,
+            page: pageContent,
             isFormSubmission: true,
             parentId: parentId && parentId !== "0" ? parentId : 0,
           },
@@ -580,7 +717,7 @@ export default function SiteAdminManagePages() {
           `${pagesUrl}/${selectedId}`,
           {
             title,
-            page: content,
+            page: pageContent,
             isFormSubmission: true,
             parentId: parentId && parentId !== "0" ? parentId : 0,
           },
@@ -657,9 +794,7 @@ export default function SiteAdminManagePages() {
             ? alpha(theme.palette.primary.main, 0.08)
             : "transparent",
           border: `1px solid ${
-            isActive
-              ? alpha(theme.palette.primary.main, 0.25)
-              : "transparent"
+            isActive ? alpha(theme.palette.primary.main, 0.25) : "transparent"
           }`,
           transition: "background-color .15s ease",
           "&:hover": {
@@ -694,10 +829,7 @@ export default function SiteAdminManagePages() {
                   height: 20,
                   fontSize: 10,
                   fontWeight: 700,
-                  bgcolor: alpha(
-                    theme.palette.primary.main,
-                    0.15,
-                  ),
+                  bgcolor: alpha(theme.palette.primary.main, 0.15),
                   color: "primary.main",
                   "& .MuiChip-label": { px: 0.75 },
                 }}
@@ -713,7 +845,6 @@ export default function SiteAdminManagePages() {
               whiteSpace: "nowrap",
             }}
           >
-            
             {parentPage && (
               <Typography
                 component="span"
@@ -728,7 +859,7 @@ export default function SiteAdminManagePages() {
                 {parentPage.title}
               </Typography>
             )}
-             ↳ {page.title}
+            ↳ {page.title}
           </Box>
         </Button>
 
@@ -753,9 +884,7 @@ export default function SiteAdminManagePages() {
               size="small"
               aria-label={`Move ${page.title} down`}
               disabled={
-                reordering ||
-                !!deletingId ||
-                index === pages.length - 1
+                reordering || !!deletingId || index === pages.length - 1
               }
               onClick={() => movePage(index, 1)}
               sx={{ p: 0.25, borderRadius: 1 }}
@@ -770,9 +899,7 @@ export default function SiteAdminManagePages() {
                 size="small"
                 aria-label={`Delete ${page.title}`}
                 color="error"
-                disabled={
-                  reordering || !!deletingId || pages.length <= 1
-                }
+                disabled={reordering || !!deletingId || pages.length <= 1}
                 onClick={() => deletePage(page)}
                 sx={{ p: 0.25, borderRadius: 1 }}
               >
@@ -859,7 +986,15 @@ export default function SiteAdminManagePages() {
           >
             <Paper
               variant="outlined"
-              sx={{ p: 2, borderRadius: 3, minWidth: 0, mb: 2, height: "calc(100vh - 250px)", display: "flex", flexDirection: "column" }}
+              sx={{
+                p: 2,
+                borderRadius: 3,
+                minWidth: 0,
+                mb: 2,
+                height: "calc(100vh - 250px)",
+                display: "flex",
+                flexDirection: "column",
+              }}
             >
               <Stack
                 direction="row"
@@ -901,7 +1036,14 @@ export default function SiteAdminManagePages() {
 
             <Paper
               variant="outlined"
-              sx={{ p: 2, borderRadius: 3, minWidth: 0, height: "calc(100vh - 250px)", display: "flex", flexDirection: "column" }}
+              sx={{
+                p: 2,
+                borderRadius: 3,
+                minWidth: 0,
+                height: "calc(100vh - 250px)",
+                display: "flex",
+                flexDirection: "column",
+              }}
             >
               <Typography variant="h6" fontWeight={700} sx={{ mb: 1 }}>
                 Child Pages
