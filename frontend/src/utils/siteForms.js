@@ -64,7 +64,12 @@ export const SITE_FORM_SCRIPT = `
         if (form.__tenantSubmitting) return;
         form.__tenantSubmitting = true;
         const button = form.querySelector('[type="submit"], button');
-        if (button) button.disabled = true;
+        if (button) {
+          if (!button.hasAttribute('data-original-text')) {
+            button.setAttribute('data-original-text', button.textContent || 'Submit');
+          }
+          button.disabled = true;
+        }
 
         const fields = {};
         const formData = new FormData(form);
@@ -79,6 +84,7 @@ export const SITE_FORM_SCRIPT = `
           form.appendChild(status);
         }
         status.textContent = 'Submitting...';
+        status.removeAttribute('data-state');
 
         const honeypot = form.elements.namedItem('website');
         parent.postMessage({
@@ -90,15 +96,46 @@ export const SITE_FORM_SCRIPT = `
           }
         }, '*');
 
-        const onResult = (message) => {
-          if (message.data?.type !== 'tenant-site-form-result') return;
+        let isCompleted = false;
+        const cleanup = () => {
+          if (isCompleted) return;
+          isCompleted = true;
           window.removeEventListener('message', onResult);
+          if (timer) clearTimeout(timer);
           form.__tenantSubmitting = false;
-          if (button) button.disabled = false;
-          status.textContent = message.data.message;
-          if (message.data.success) form.reset();
+          if (button) {
+            button.disabled = false;
+            const orig = button.getAttribute('data-original-text');
+            if (orig) button.textContent = orig;
+          }
         };
+
+        const onResult = (message) => {
+          try {
+            if (!message || typeof message.data !== 'object' || message.data === null) return;
+            if (message.data.type !== 'tenant-site-form-result') return;
+            cleanup();
+            const success = message.data.success === true;
+            status.setAttribute('data-state', success ? 'success' : 'error');
+            status.textContent = String(
+              message.data.message ||
+                (success ? 'Submission received successfully.' : 'Could not submit the form. Please try again.')
+            );
+            if (success) form.reset();
+          } catch (e) {
+            cleanup();
+            status.setAttribute('data-state', 'error');
+            status.textContent = 'Could not submit the form. Please try again.';
+          }
+        };
+
         window.addEventListener('message', onResult);
+
+        const timer = setTimeout(() => {
+          cleanup();
+          status.setAttribute('data-state', 'error');
+          status.textContent = 'Submission timed out. Please try again.';
+        }, 15000);
       });
     });
   };
