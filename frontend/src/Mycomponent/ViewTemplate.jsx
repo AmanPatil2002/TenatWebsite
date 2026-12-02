@@ -100,7 +100,7 @@ const formatMoney = (value, currency = "INR") => {
   }
 };
 
-const parsePhotos = (photos) => {
+function parsePhotos(photos) {
   if (Array.isArray(photos))
     return photos.filter((p) => typeof p === "string" && p.trim());
   if (typeof photos !== "string" || !photos.trim()) return [];
@@ -113,7 +113,7 @@ const parsePhotos = (photos) => {
   } catch {
     return /^https?:\/\/\S+$/i.test(photos.trim()) ? [photos.trim()] : [];
   }
-};
+}
 
 const pagesToMap = (templatePages) => {
   const map = {};
@@ -153,11 +153,166 @@ const EMPTY_FORM = {
   photos: [],
   price: "",
   currency: "INR",
-  validityDays: 365,
+  validityDays: "365",
   status: "draft",
   themeIds: [],
   defaultThemeId: "",
   pages: {},
+};
+
+/* Converts a template object from the API into the edit-form shape */
+const templateToForm = (t) => ({
+  name: t.name ?? "",
+  categoryId: String(getCategoryId(t) ?? ""),
+  language: t.language ?? "",
+  shortDescription: t.shortDescription ?? "",
+  description: t.description ?? "",
+  thumbnailUrl: t.thumbnailUrl ?? "",
+  photos: parsePhotos(t.photos),
+  price:
+    t.price !== null && t.price !== undefined && t.price !== ""
+      ? String(Number(t.price))
+      : "",
+  currency: "INR",
+  validityDays: String(t.validityDays ?? 365),
+  status: t.status ?? "draft",
+  themeIds: themeIdsFromTemplate(t.themes),
+  defaultThemeId: defaultThemeIdFromTemplate(t.themes),
+  pages: pagesToMap(t.pages),
+});
+
+/* ------------------------------- Validation -------------------------------- */
+
+const LIMITS = {
+  name: { min: 3, max: 150 },
+  language: { min: 2, max: 50 },
+  shortDescription: { min: 10, max: 300 },
+  description: { min: 30, max: 5000 },
+  price: { max: 10000000 },
+  validityDays: { min: 1, max: 365 },
+};
+
+const STATUS_OPTIONS = ["draft", "published", "archived"];
+
+const isValidHttpUrl = (value) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+const validateText = (label, value, { min, max }) => {
+  const text = String(value ?? "").trim();
+  if (!text) return `${label} is required.`;
+  if (text.length < min) return `${label} must be at least ${min} characters.`;
+  if (text.length > max) return `${label} must be at most ${max} characters.`;
+  return "";
+};
+
+/* Returns { fieldName: "error message" }. Empty object = valid. */
+const validateForm = (form) => {
+  const errors = {};
+
+  const nameError = validateText("Template name", form.name, LIMITS.name);
+  if (nameError) errors.name = nameError;
+
+  if (!form.categoryId) errors.categoryId = "Please select a category.";
+
+  const languageError = validateText(
+    "Language",
+    form.language,
+    LIMITS.language,
+  );
+  if (languageError) {
+    errors.language = languageError;
+  } else if (!/^[\p{L}\s,/&()-]+$/u.test(form.language.trim())) {
+    errors.language =
+      "Language can contain only letters, spaces and , / & ( ) -";
+  }
+
+  const shortError = validateText(
+    "Short description",
+    form.shortDescription,
+    LIMITS.shortDescription,
+  );
+  if (shortError) errors.shortDescription = shortError;
+
+  const descriptionError = validateText(
+    "Description",
+    form.description,
+    LIMITS.description,
+  );
+  if (descriptionError) errors.description = descriptionError;
+
+  const thumbnail = String(form.thumbnailUrl || "").trim();
+  if (!thumbnail) {
+    errors.thumbnailUrl = "Thumbnail URL is required.";
+  } else if (!isValidHttpUrl(thumbnail)) {
+    errors.thumbnailUrl = "Enter a valid URL starting with http:// or https://";
+  }
+
+  if (parsePhotos(form.photos).length < 1) {
+    errors.photos = "Please upload at least one photo.";
+  }
+
+  const priceText = String(form.price ?? "").trim();
+  if (priceText === "") {
+    errors.price = "Price is required.";
+  } else if (!Number.isFinite(Number(priceText)) || Number(priceText) <= 0) {
+    errors.price = "Price must be greater than 0.";
+  } else if (!/^\d+(\.\d{1,2})?$/.test(priceText)) {
+    errors.price = "Price can have at most 2 decimal places.";
+  } else if (Number(priceText) > LIMITS.price.max) {
+    errors.price = `Price cannot exceed ${LIMITS.price.max.toLocaleString("en-IN")}.`;
+  }
+
+  const currency = String(form.currency ?? "").trim();
+  if (!currency) {
+    errors.currency = "Currency is required.";
+  } else if (!/^[A-Za-z]{3}$/.test(currency)) {
+    errors.currency = "Use a 3-letter currency code, e.g. INR.";
+  }
+
+  const validityText = String(form.validityDays ?? "").trim();
+  if (validityText === "") {
+    errors.validityDays = "Validity is required.";
+  } else if (!/^\d+$/.test(validityText)) {
+    errors.validityDays = "Validity must be a whole number of days.";
+  } else if (
+    Number(validityText) < LIMITS.validityDays.min ||
+    Number(validityText) > LIMITS.validityDays.max
+  ) {
+    errors.validityDays = `Validity must be between ${LIMITS.validityDays.min} and ${LIMITS.validityDays.max} days.`;
+  }
+
+  if (!form.themeIds.length) {
+    errors.themeIds = "Please select at least one theme.";
+  } else if (
+    !form.defaultThemeId ||
+    !form.themeIds.map(String).includes(String(form.defaultThemeId))
+  ) {
+    errors.defaultThemeId = "Please choose a default theme.";
+  }
+
+  const pageEntries = Object.values(form.pages || {});
+  if (!pageEntries.length) {
+    errors.pages = "Please select at least one page.";
+  } else if (
+    form.status === "published" &&
+    !pageEntries.some((p) => p.isDefault === 1)
+  ) {
+    errors.pages = "Published templates need at least one default page.";
+  }
+
+  if (!form.status) {
+    errors.status = "Please select a status.";
+  } else if (!STATUS_OPTIONS.includes(form.status)) {
+    errors.status = "Invalid status.";
+  }
+
+  return errors;
 };
 
 /* ------------------------------- UI helpers ------------------------------- */
@@ -226,7 +381,7 @@ function ThemeSwatch({ theme, size = 28 }) {
 
 /* ----------------------------- Thumbnail field ---------------------------- */
 
-function ThumbnailField({ value, onChange, disabled }) {
+function ThumbnailField({ value, onChange, onBlur, error = "", disabled }) {
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
@@ -234,14 +389,15 @@ function ThumbnailField({ value, onChange, disabled }) {
   }, [value]);
 
   const hasValue = Boolean((value || "").trim());
+  const canPreview = hasValue && isValidHttpUrl(value.trim());
 
   return (
     <Box>
       <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-        Thumbnail
+        Thumbnail *
       </Typography>
       <Typography variant="caption" color="text.secondary">
-        Main image shown in listings. Paste a URL or upload below.
+        Main image shown in listings. Paste an image URL.
       </Typography>
 
       <Box
@@ -264,8 +420,12 @@ function ThumbnailField({ value, onChange, disabled }) {
             autoComplete="off"
             value={value || ""}
             onChange={(e) => onChange(e.target.value)}
+            onBlur={onBlur}
             fullWidth
-            placeholder="https://example.com/thumbnail.jpg…"
+            required
+            error={Boolean(error)}
+            helperText={error || undefined}
+            placeholder="https://example.com/thumbnail.jpg"
             disabled={disabled}
           />
           {hasValue && (
@@ -290,7 +450,7 @@ function ThumbnailField({ value, onChange, disabled }) {
             aspectRatio: "4 / 3",
             borderRadius: 2,
             border: "1px solid",
-            borderColor: "divider",
+            borderColor: error ? "error.main" : "divider",
             bgcolor: "action.hover",
             overflow: "hidden",
             display: "flex",
@@ -298,10 +458,10 @@ function ThumbnailField({ value, onChange, disabled }) {
             justifyContent: "center",
           }}
         >
-          {hasValue && !imgError ? (
+          {canPreview && !imgError ? (
             <Box
               component="img"
-              src={value}
+              src={value.trim()}
               alt="Thumbnail preview"
               onError={() => setImgError(true)}
               sx={{ width: "100%", height: "100%", objectFit: "cover" }}
@@ -310,7 +470,7 @@ function ThumbnailField({ value, onChange, disabled }) {
             <Box sx={{ textAlign: "center", color: "text.disabled", p: 1 }}>
               <ImageOutlined fontSize="large" aria-hidden="true" />
               <Typography variant="caption" display="block">
-                {hasValue && imgError ? "Could not load image" : "No preview"}
+                {canPreview && imgError ? "Could not load image" : "No preview"}
               </Typography>
             </Box>
           )}
@@ -322,7 +482,12 @@ function ThumbnailField({ value, onChange, disabled }) {
 
 /* ---------------------------- Photos uploader ----------------------------- */
 
-function PhotoUploader({ value = [], onChange, disabled = false }) {
+function PhotoUploader({
+  value = [],
+  onChange,
+  disabled = false,
+  validationError = "",
+}) {
   const inputRef = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -398,10 +563,10 @@ function PhotoUploader({ value = [], onChange, disabled = false }) {
   return (
     <Box>
       <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-        Additional Photos
+        Additional Photos *
       </Typography>
       <Typography variant="caption" color="text.secondary">
-        Upload one or more gallery images. Each is saved to the template.
+        Upload at least one gallery image. Each is saved to the template.
       </Typography>
 
       <input
@@ -424,7 +589,7 @@ function PhotoUploader({ value = [], onChange, disabled = false }) {
         sx={{
           mt: 1,
           border: "1.5px dashed",
-          borderColor: "divider",
+          borderColor: validationError ? "error.main" : "divider",
           borderRadius: 2,
           p: 2.5,
           textAlign: "center",
@@ -432,11 +597,14 @@ function PhotoUploader({ value = [], onChange, disabled = false }) {
           minHeight: 132,
           cursor: disabled || uploading ? "not-allowed" : "pointer",
           bgcolor: "grey.50",
-          transition:
-            "background-color 120ms ease, border-color 120ms ease",
+          transition: "background-color 120ms ease, border-color 120ms ease",
           "&:hover": {
             bgcolor: disabled || uploading ? "grey.50" : "action.hover",
-            borderColor: disabled || uploading ? "divider" : "primary.main",
+            borderColor: validationError
+              ? "error.main"
+              : disabled || uploading
+                ? "divider"
+                : "primary.main",
           },
           "&.Mui-focusVisible": {
             outline: "3px solid",
@@ -446,33 +614,42 @@ function PhotoUploader({ value = [], onChange, disabled = false }) {
         }}
       >
         <Box>
-        <Box
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: 44,
-            height: 44,
-            borderRadius: "50%",
-            bgcolor: "background.paper",
-            mb: 1,
-            boxShadow: 1,
-          }}
-        >
-          {uploading ? (
-            <CircularProgress size={20} />
-          ) : (
-            <CloudUploadOutlined color="primary" fontSize="small" />
-          )}
-        </Box>
-        <Typography variant="body2" fontWeight={600}>
-          {uploading ? "Uploading Photos…" : "Upload Photos"}
-        </Typography>
-        <Typography variant="caption" color="text.secondary" display="block">
-          PNG, JPG, WEBP · max 10 MB each
-        </Typography>
+          <Box
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 44,
+              height: 44,
+              borderRadius: "50%",
+              bgcolor: "background.paper",
+              mb: 1,
+              boxShadow: 1,
+            }}
+          >
+            {uploading ? (
+              <CircularProgress size={20} />
+            ) : (
+              <CloudUploadOutlined
+                color={validationError ? "error" : "primary"}
+                fontSize="small"
+              />
+            )}
+          </Box>
+          <Typography variant="body2" fontWeight={600}>
+            {uploading ? "Uploading Photos…" : "Upload Photos"}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" display="block">
+            PNG, JPG, WEBP · max 10 MB each
+          </Typography>
         </Box>
       </ButtonBase>
+
+      {validationError && (
+        <FormHelperText error sx={{ mt: 1 }}>
+          {validationError}
+        </FormHelperText>
+      )}
 
       {error && (
         <Alert severity="error" sx={{ mt: 1.5 }} aria-live="polite">
@@ -557,14 +734,42 @@ export default function ViewTemplate() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [openingTemplateId, setOpeningTemplateId] = useState(null);
+
+  /* Page-level messages (list loading, opening a template, success) */
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  /* Messages shown INSIDE the dialogs */
+  const [dialogError, setDialogError] = useState("");
+  const [deleteError, setDeleteError] = useState("");
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const [selectedTemplate, setSelectedTemplate] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [touched, setTouched] = useState({});
+  const [submitted, setSubmitted] = useState(false);
+
+  /* Live validation result for the whole edit form */
+  const errors = useMemo(() => validateForm(form), [form]);
+  const errorList = useMemo(() => Object.values(errors), [errors]);
+
+  const fieldError = (name) =>
+    touched[name] || submitted ? errors[name] || "" : "";
+
+  const markTouched = (...names) =>
+    setTouched((previous) => {
+      const next = { ...previous };
+      let changed = false;
+      for (const name of names) {
+        if (!next[name]) {
+          next[name] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -629,7 +834,7 @@ export default function ViewTemplate() {
         if (controller.signal.aborted) return;
         setAllPages([]);
         setLoadedPagesCategoryId(String(form.categoryId));
-        setError(
+        setDialogError(
           err.response?.data?.message ||
             err.message ||
             "Unable to load pages for the selected category.",
@@ -644,9 +849,32 @@ export default function ViewTemplate() {
   const updateField = (field, value) =>
     setForm((prev) => ({ ...prev, [field]: value }));
 
+  /* Props shared by plain TextFields in the edit form */
+  const textProps = (name, hint) => {
+    const message = fieldError(name);
+    return {
+      name,
+      value: form[name],
+      onChange: (e) => updateField(name, e.target.value),
+      onBlur: () => markTouched(name),
+      error: Boolean(message),
+      helperText: message || hint || undefined,
+      required: true,
+      fullWidth: true,
+      autoComplete: "off",
+    };
+  };
+
+  const resetEditState = () => {
+    setTouched({});
+    setSubmitted(false);
+    setDialogError("");
+  };
+
   const openEdit = async (template) => {
     setError("");
     setNotice("");
+    resetEditState();
     const id = getTemplateId(template);
     setOpeningTemplateId(id ?? null);
     try {
@@ -657,44 +885,16 @@ export default function ViewTemplate() {
       const full = getPayload(response);
 
       setSelectedTemplate(full);
-      setForm({
-        name: full.name ?? "",
-        categoryId: String(getCategoryId(full) ?? ""),
-        language: full.language ?? "",
-        shortDescription: full.shortDescription ?? "",
-        description: full.description ?? "",
-        thumbnailUrl: full.thumbnailUrl ?? "",
-        photos: parsePhotos(full.photos),
-        price: full.price ?? "",
-        currency: full.currency ?? "INR",
-        validityDays: full.validityDays ?? 365,
-        status: full.status ?? "draft",
-        themeIds: themeIdsFromTemplate(full.themes),
-        defaultThemeId: defaultThemeIdFromTemplate(full.themes),
-        pages: pagesToMap(full.pages),
-      });
+      setForm(templateToForm(full));
       setEditOpen(true);
     } catch (err) {
       if (getTemplateId(template) != null) {
         setSelectedTemplate(template);
-        setForm({
-          name: template.name ?? "",
-          categoryId: String(getCategoryId(template) ?? ""),
-          language: template.language ?? "",
-          shortDescription: template.shortDescription ?? "",
-          description: template.description ?? "",
-          thumbnailUrl: template.thumbnailUrl ?? "",
-          photos: parsePhotos(template.photos),
-          price: template.price ?? "",
-          currency: template.currency ?? "INR",
-          validityDays: template.validityDays ?? 365,
-          status: template.status ?? "draft",
-          themeIds: themeIdsFromTemplate(template.themes),
-          defaultThemeId: defaultThemeIdFromTemplate(template.themes),
-          pages: pagesToMap(template.pages),
-        });
+        setForm(templateToForm(template));
         setEditOpen(true);
-        setError("Full template details couldn't load — using list data.");
+        setDialogError(
+          "Full template details couldn't load — using list data. Review all fields before saving.",
+        );
       } else {
         setError(
           err.response?.data?.message ||
@@ -712,6 +912,18 @@ export default function ViewTemplate() {
     setEditOpen(false);
     setSelectedTemplate(null);
     setForm(EMPTY_FORM);
+    resetEditState();
+  };
+
+  const handleCategoryChange = (event) => {
+    const { value } = event.target;
+    setForm((prev) => ({
+      ...prev,
+      categoryId: value,
+      pages: {}, // pages belong to a category, so clear them on change
+    }));
+    setDialogError("");
+    markTouched("categoryId", "pages");
   };
 
   const handleThemeChange = (event) => {
@@ -726,6 +938,7 @@ export default function ViewTemplate() {
             : String(themeIds[0]);
       return { ...prev, themeIds, defaultThemeId: stillValid };
     });
+    markTouched("themeIds", "defaultThemeId");
   };
 
   const togglePage = (pagesId) => {
@@ -742,6 +955,7 @@ export default function ViewTemplate() {
       }
       return { ...prev, pages: next };
     });
+    markTouched("pages");
   };
 
   const setPageDefault = (pagesId, isDefault) => {
@@ -755,47 +969,36 @@ export default function ViewTemplate() {
         },
       },
     }));
+    markTouched("pages");
   };
 
   const saveTemplate = async (event) => {
     event.preventDefault();
-    const id = getTemplateId(selectedTemplate);
-    if (id == null) return setError("Template ID is missing.");
+    setDialogError("");
+    setError("");
+    setNotice("");
+    setSubmitted(true);
 
-    if (!form.name.trim()) return setError("Template name is required.");
-    if (!form.categoryId) return setError("Category is required.");
-    const price = Number(form.price);
-    const validityDays = Number(form.validityDays);
-    if (!Number.isFinite(price) || price <= 0)
-      return setError("Price must be greater than 0.");
-    if (!Number.isInteger(validityDays) || validityDays < 1)
-      return setError("Validity must be a positive integer.");
-    if (form.themeIds.length === 0)
-      return setError("Select at least one theme.");
-    if (
-      !form.defaultThemeId ||
-      !form.themeIds.includes(String(form.defaultThemeId))
-    ) {
-      return setError("Choose exactly one default theme.");
+    const id = getTemplateId(selectedTemplate);
+    if (id == null) {
+      setDialogError("Template ID is missing. Close this dialog and retry.");
+      return;
     }
-    const defaultPageCount = Object.values(form.pages).filter(
-      (p) => p.isDefault === 1,
-    ).length;
-    if (form.status === "published" && defaultPageCount === 0) {
-      return setError("Published templates need a default page.");
-    }
+
+    /* Field errors appear inline and in the summary at the top of the dialog */
+    if (Object.keys(errors).length > 0) return;
 
     const payload = {
       name: form.name.trim(),
       categoryId: Number(form.categoryId),
-      language: form.language.trim() || null,
-      shortDescription: form.shortDescription.trim() || null,
-      description: form.description.trim() || null,
-      thumbnailUrl: form.thumbnailUrl.trim() || null,
+      language: form.language.trim(),
+      shortDescription: form.shortDescription.trim(),
+      description: form.description.trim(),
+      thumbnailUrl: form.thumbnailUrl.trim(),
       photos: parsePhotos(form.photos),
-      price,
+      price: Number(form.price),
       currency: form.currency.trim().toUpperCase(),
-      validityDays,
+      validityDays: Number(form.validityDays),
       status: form.status,
       themeIds: form.themeIds.map(Number),
       defaultThemeId: Number(form.defaultThemeId),
@@ -807,8 +1010,6 @@ export default function ViewTemplate() {
     };
 
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       await axios.put(`${TEMPLATES_URL}/${id}`, payload, {
         headers: { ...getHeaders(), "Content-Type": "application/json" },
@@ -816,10 +1017,18 @@ export default function ViewTemplate() {
       setEditOpen(false);
       setSelectedTemplate(null);
       setForm(EMPTY_FORM);
+      resetEditState();
       setNotice("Template updated successfully.");
       await loadData();
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to update the template.");
+      const data = err.response?.data;
+      setDialogError(
+        data?.message ||
+          data?.error ||
+          (Array.isArray(data?.errors) ? data.errors.join(", ") : "") ||
+          err.message ||
+          "Failed to update the template.",
+      );
     } finally {
       setSaving(false);
     }
@@ -828,11 +1037,11 @@ export default function ViewTemplate() {
   const deleteTemplate = async () => {
     const id = getTemplateId(selectedTemplate);
     if (id == null) {
-      setError("Cannot delete: missing ID.");
-      setDeleteOpen(false);
+      setDeleteError("Cannot delete: template ID is missing.");
       return;
     }
     setSaving(true);
+    setDeleteError("");
     setError("");
     setNotice("");
     try {
@@ -843,7 +1052,11 @@ export default function ViewTemplate() {
       setNotice("Template deleted successfully.");
       await loadData();
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to delete the template.");
+      setDeleteError(
+        err.response?.data?.message ||
+          err.message ||
+          "Failed to delete the template.",
+      );
     } finally {
       setSaving(false);
     }
@@ -852,19 +1065,20 @@ export default function ViewTemplate() {
   const openDelete = (template) => {
     setSelectedTemplate(template);
     setDeleteOpen(true);
+    setDeleteError("");
     setError("");
     setNotice("");
   };
   const closeDelete = () => {
-    if (!saving) setDeleteOpen(false);
+    if (!saving) {
+      setDeleteOpen(false);
+      setDeleteError("");
+    }
   };
 
   const selectedPageIds = new Set(Object.keys(form.pages));
   const pagesById = new Map(
-    (selectedTemplate?.pages || []).map((page) => [
-      String(getId(page)),
-      page,
-    ]),
+    (selectedTemplate?.pages || []).map((page) => [String(getId(page)), page]),
   );
   allPages.forEach((page) => pagesById.set(String(getId(page)), page));
   const editPages = Array.from(pagesById.values())
@@ -898,6 +1112,8 @@ export default function ViewTemplate() {
       md: "repeat(3, minmax(0, 1fr))",
     },
   };
+
+  const showErrorSummary = submitted && errorList.length > 0;
 
   return (
     <Box sx={{ px: { xs: 2, sm: 3 }, py: 4, maxWidth: 1400, mx: "auto" }}>
@@ -1029,270 +1245,291 @@ export default function ViewTemplate() {
           </Box>
         ) : (
           <>
-          <Box
-            sx={{
-              display: { xs: "grid", md: "none" },
-              gap: 1.5,
-              p: 1.5,
-            }}
-          >
-            {templates.map((template) => {
-              const id = getTemplateId(template);
-              const categoryId = getCategoryId(template);
-              const category = categories.find(
-                (item) =>
-                  String(item.categoryId ?? item.id) === String(categoryId),
-              );
-              const isOpening = String(openingTemplateId) === String(id);
+            <Box
+              sx={{
+                display: { xs: "grid", md: "none" },
+                gap: 1.5,
+                p: 1.5,
+              }}
+            >
+              {templates.map((template) => {
+                const id = getTemplateId(template);
+                const categoryId = getCategoryId(template);
+                const category = categories.find(
+                  (item) =>
+                    String(item.categoryId ?? item.id) === String(categoryId),
+                );
+                const isOpening = String(openingTemplateId) === String(id);
 
-              return (
-                <Paper key={id ?? template.name} variant="outlined" sx={{ p: 2 }}>
-                  <Stack spacing={1.5}>
-                    <Box sx={{ display: "flex", gap: 1.5, minWidth: 0 }}>
-                      {template.thumbnailUrl ? (
-                        <Box
-                          component="img"
-                          src={template.thumbnailUrl}
-                          alt=""
-                          loading="lazy"
-                          width={80}
-                          height={60}
-                          sx={{
-                            width: 80,
-                            height: 60,
-                            objectFit: "cover",
-                            borderRadius: 1,
-                            flex: "0 0 auto",
-                            bgcolor: "action.hover",
-                          }}
-                        />
-                      ) : (
-                        <Box
-                          aria-hidden="true"
-                          sx={{
-                            width: 80,
-                            height: 60,
-                            borderRadius: 1,
-                            bgcolor: "action.hover",
-                            display: "grid",
-                            placeItems: "center",
-                            flex: "0 0 auto",
-                          }}
-                        >
-                          <ImageOutlined sx={{ color: "text.disabled" }} />
+                return (
+                  <Paper
+                    key={id ?? template.name}
+                    variant="outlined"
+                    sx={{ p: 2 }}
+                  >
+                    <Stack spacing={1.5}>
+                      <Box sx={{ display: "flex", gap: 1.5, minWidth: 0 }}>
+                        {template.thumbnailUrl ? (
+                          <Box
+                            component="img"
+                            src={template.thumbnailUrl}
+                            alt=""
+                            loading="lazy"
+                            width={80}
+                            height={60}
+                            sx={{
+                              width: 80,
+                              height: 60,
+                              objectFit: "cover",
+                              borderRadius: 1,
+                              flex: "0 0 auto",
+                              bgcolor: "action.hover",
+                            }}
+                          />
+                        ) : (
+                          <Box
+                            aria-hidden="true"
+                            sx={{
+                              width: 80,
+                              height: 60,
+                              borderRadius: 1,
+                              bgcolor: "action.hover",
+                              display: "grid",
+                              placeItems: "center",
+                              flex: "0 0 auto",
+                            }}
+                          >
+                            <ImageOutlined sx={{ color: "text.disabled" }} />
+                          </Box>
+                        )}
+                        <Box sx={{ minWidth: 0, flex: 1 }}>
+                          <Typography
+                            fontWeight={700}
+                            sx={{ overflowWrap: "anywhere" }}
+                          >
+                            {template.name || "Untitled Template"}
+                          </Typography>
+                          <Typography
+                            variant="body2"
+                            color="text.secondary"
+                            sx={{ overflowWrap: "anywhere" }}
+                          >
+                            {category?.name ||
+                              template.categoryName ||
+                              "Uncategorized"}
+                          </Typography>
                         </Box>
-                      )}
-                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                      </Box>
+
+                      <Box
+                        sx={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 1,
+                          flexWrap: "wrap",
+                        }}
+                      >
                         <Typography
                           fontWeight={700}
-                          sx={{ overflowWrap: "anywhere" }}
+                          sx={{ fontVariantNumeric: "tabular-nums" }}
                         >
-                          {template.name || "Untitled Template"}
-                        </Typography>
-                        <Typography
-                          variant="body2"
-                          color="text.secondary"
-                          sx={{ overflowWrap: "anywhere" }}
-                        >
-                          {category?.name ||
-                            template.categoryName ||
-                            "Uncategorized"}
-                        </Typography>
-                      </Box>
-                    </Box>
-
-                    <Box
-                      sx={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 1,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <Typography fontWeight={700} sx={{ fontVariantNumeric: "tabular-nums" }}>
-                        {formatMoney(template.price, template.currency)}
-                      </Typography>
-                      <StatusChip status={template.status} />
-                    </Box>
-
-                    <Stack direction="row" spacing={1}>
-                      <Button
-                        fullWidth
-                        variant="outlined"
-                        startIcon={
-                          isOpening ? (
-                            <CircularProgress size={18} />
-                          ) : (
-                            <EditIcon />
-                          )
-                        }
-                        onClick={() => openEdit(template)}
-                        disabled={openingTemplateId !== null || saving}
-                        sx={{ minHeight: 44 }}
-                      >
-                        {isOpening ? "Opening…" : "Edit"}
-                      </Button>
-                      <Button
-                        fullWidth
-                        variant="outlined"
-                        color="error"
-                        startIcon={<DeleteIcon />}
-                        onClick={() => openDelete(template)}
-                        disabled={openingTemplateId !== null || saving}
-                        sx={{ minHeight: 44 }}
-                      >
-                        Delete
-                      </Button>
-                    </Stack>
-                  </Stack>
-                </Paper>
-              );
-            })}
-          </Box>
-
-          <TableContainer sx={{ maxHeight: 640, display: { xs: "none", md: "block" } }}>
-            <Table stickyHeader size="medium" aria-label="Templates">
-              <TableHead>
-                <TableRow>
-                  <TableCell sx={{ width: "50%" }}>Template</TableCell>
-                  <TableCell sx={{ width: "18%" }} align="right">
-                    Price
-                  </TableCell>
-                  <TableCell sx={{ width: "16%" }}>Status</TableCell>
-                  <TableCell sx={{ width: "16%" }} align="right">
-                    Actions
-                  </TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {templates.map((template) => {
-                  const id = getTemplateId(template);
-                  const categoryId = getCategoryId(template);
-                  const category = categories.find(
-                    (item) =>
-                      String(item.categoryId ?? item.id) === String(categoryId),
-                  );
-                  return (
-                    <TableRow key={id ?? template.name} hover>
-                      <TableCell>
-                        <Box
-                          sx={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 1.5,
-                            minWidth: 0,
-                          }}
-                        >
-                          {template.thumbnailUrl ? (
-                            <Box
-                              component="img"
-                              src={template.thumbnailUrl}
-                              alt=""
-                              loading="lazy"
-                              width={64}
-                              height={48}
-                              sx={{
-                                width: 64,
-                                height: 48,
-                                objectFit: "cover",
-                                borderRadius: 1,
-                                flex: "0 0 auto",
-                                bgcolor: "action.hover",
-                              }}
-                            />
-                          ) : (
-                            <Box
-                              aria-hidden="true"
-                              sx={{
-                                width: 64,
-                                height: 48,
-                                borderRadius: 1,
-                                bgcolor: "action.hover",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                flex: "0 0 auto",
-                              }}
-                            >
-                              <ImageOutlined
-                                fontSize="small"
-                                sx={{ color: "text.disabled" }}
-                              />
-                            </Box>
-                          )}
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography fontWeight={600} noWrap title={template.name || "Untitled Template"}>
-                              {template.name || "Untitled Template"}
-                            </Typography>
-                            <Typography
-                              variant="caption"
-                              color="text.secondary"
-                              noWrap
-                              component="div"
-                            >
-                              {category?.name ||
-                                template.categoryName ||
-                                "Uncategorized"}
-                            </Typography>
-                          </Box>
-                        </Box>
-                      </TableCell>
-                      <TableCell align="right">
-                        <Typography fontWeight={600} sx={{ fontVariantNumeric: "tabular-nums" }}>
                           {formatMoney(template.price, template.currency)}
                         </Typography>
-                      </TableCell>
-                      <TableCell>
                         <StatusChip status={template.status} />
-                      </TableCell>
-                      <TableCell align="right">
-                        <Box
-                          sx={{
-                            display: "flex",
-                            gap: 0.5,
-                            justifyContent: "flex-end",
-                            flexWrap: "wrap",
-                          }}
+                      </Box>
+
+                      <Stack direction="row" spacing={1}>
+                        <Button
+                          fullWidth
+                          variant="outlined"
+                          startIcon={
+                            isOpening ? (
+                              <CircularProgress size={18} />
+                            ) : (
+                              <EditIcon />
+                            )
+                          }
+                          onClick={() => openEdit(template)}
+                          disabled={openingTemplateId !== null || saving}
+                          sx={{ minHeight: 44 }}
                         >
-                          <Tooltip title="Edit Template">
-                            <span>
-                              <IconButton
-                                color="primary"
-                                onClick={() => openEdit(template)}
-                                disabled={openingTemplateId !== null || saving}
-                                aria-label={`Edit ${template.name || "template"}`}
-                                sx={{ minWidth: 44, minHeight: 44 }}
+                          {isOpening ? "Opening…" : "Edit"}
+                        </Button>
+                        <Button
+                          fullWidth
+                          variant="outlined"
+                          color="error"
+                          startIcon={<DeleteIcon />}
+                          onClick={() => openDelete(template)}
+                          disabled={openingTemplateId !== null || saving}
+                          sx={{ minHeight: 44 }}
+                        >
+                          Delete
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  </Paper>
+                );
+              })}
+            </Box>
+
+            <TableContainer
+              sx={{ maxHeight: 640, display: { xs: "none", md: "block" } }}
+            >
+              <Table stickyHeader size="medium" aria-label="Templates">
+                <TableHead>
+                  <TableRow>
+                    <TableCell sx={{ width: "50%" }}>Template</TableCell>
+                    <TableCell sx={{ width: "18%" }} align="right">
+                      Price
+                    </TableCell>
+                    <TableCell sx={{ width: "16%" }}>Status</TableCell>
+                    <TableCell sx={{ width: "16%" }} align="right">
+                      Actions
+                    </TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {templates.map((template) => {
+                    const id = getTemplateId(template);
+                    const categoryId = getCategoryId(template);
+                    const category = categories.find(
+                      (item) =>
+                        String(item.categoryId ?? item.id) ===
+                        String(categoryId),
+                    );
+                    return (
+                      <TableRow key={id ?? template.name} hover>
+                        <TableCell>
+                          <Box
+                            sx={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 1.5,
+                              minWidth: 0,
+                            }}
+                          >
+                            {template.thumbnailUrl ? (
+                              <Box
+                                component="img"
+                                src={template.thumbnailUrl}
+                                alt=""
+                                loading="lazy"
+                                width={64}
+                                height={48}
+                                sx={{
+                                  width: 64,
+                                  height: 48,
+                                  objectFit: "cover",
+                                  borderRadius: 1,
+                                  flex: "0 0 auto",
+                                  bgcolor: "action.hover",
+                                }}
+                              />
+                            ) : (
+                              <Box
+                                aria-hidden="true"
+                                sx={{
+                                  width: 64,
+                                  height: 48,
+                                  borderRadius: 1,
+                                  bgcolor: "action.hover",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  flex: "0 0 auto",
+                                }}
                               >
-                                {String(openingTemplateId) === String(id) ? (
-                                  <CircularProgress size={20} />
-                                ) : (
-                                  <EditIcon fontSize="small" />
-                                )}
-                              </IconButton>
-                            </span>
-                          </Tooltip>
-                          <Tooltip title="Delete Template">
-                            <span>
-                              <IconButton
-                                color="error"
-                                onClick={() => openDelete(template)}
-                                disabled={openingTemplateId !== null || saving}
-                                aria-label={`Delete ${template.name || "template"}`}
-                                sx={{ minWidth: 44, minHeight: 44 }}
+                                <ImageOutlined
+                                  fontSize="small"
+                                  sx={{ color: "text.disabled" }}
+                                />
+                              </Box>
+                            )}
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography
+                                fontWeight={600}
+                                noWrap
+                                title={template.name || "Untitled Template"}
                               >
-                                <DeleteIcon fontSize="small" />
-                              </IconButton>
-                            </span>
-                          </Tooltip>
-                        </Box>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </TableContainer>
+                                {template.name || "Untitled Template"}
+                              </Typography>
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                noWrap
+                                component="div"
+                              >
+                                {category?.name ||
+                                  template.categoryName ||
+                                  "Uncategorized"}
+                              </Typography>
+                            </Box>
+                          </Box>
+                        </TableCell>
+                        <TableCell align="right">
+                          <Typography
+                            fontWeight={600}
+                            sx={{ fontVariantNumeric: "tabular-nums" }}
+                          >
+                            {formatMoney(template.price, template.currency)}
+                          </Typography>
+                        </TableCell>
+                        <TableCell>
+                          <StatusChip status={template.status} />
+                        </TableCell>
+                        <TableCell align="right">
+                          <Box
+                            sx={{
+                              display: "flex",
+                              gap: 0.5,
+                              justifyContent: "flex-end",
+                              flexWrap: "wrap",
+                            }}
+                          >
+                            <Tooltip title="Edit Template">
+                              <span>
+                                <IconButton
+                                  color="primary"
+                                  onClick={() => openEdit(template)}
+                                  disabled={
+                                    openingTemplateId !== null || saving
+                                  }
+                                  aria-label={`Edit ${template.name || "template"}`}
+                                  sx={{ minWidth: 44, minHeight: 44 }}
+                                >
+                                  {String(openingTemplateId) === String(id) ? (
+                                    <CircularProgress size={20} />
+                                  ) : (
+                                    <EditIcon fontSize="small" />
+                                  )}
+                                </IconButton>
+                              </span>
+                            </Tooltip>
+                            <Tooltip title="Delete Template">
+                              <span>
+                                <IconButton
+                                  color="error"
+                                  onClick={() => openDelete(template)}
+                                  disabled={
+                                    openingTemplateId !== null || saving
+                                  }
+                                  aria-label={`Delete ${template.name || "template"}`}
+                                  sx={{ minWidth: 44, minHeight: 44 }}
+                                >
+                                  <DeleteIcon fontSize="small" />
+                                </IconButton>
+                              </span>
+                            </Tooltip>
+                          </Box>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </TableContainer>
           </>
         )}
       </Paper>
@@ -1304,9 +1541,27 @@ export default function ViewTemplate() {
         fullWidth
         maxWidth="md"
         scroll="paper"
-        slotProps={{ paper: { sx: { m: { xs: 1, sm: 4 }, maxHeight: { xs: "calc(100% - 16px)", sm: "calc(100% - 64px)" } } } }}
+        slotProps={{
+          paper: {
+            sx: {
+              m: { xs: 1, sm: 4 },
+              maxHeight: { xs: "calc(100% - 16px)", sm: "calc(100% - 64px)" },
+            },
+          },
+        }}
       >
-        <Box component="form" onSubmit={saveTemplate} noValidate={false}>
+        <Box
+          component="form"
+          onSubmit={saveTemplate}
+          noValidate
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            flex: "1 1 auto",
+            minHeight: 0,
+            overflow: "hidden",
+          }}
+        >
           <DialogTitle sx={{ pr: 7 }}>
             Edit Template
             <IconButton
@@ -1324,33 +1579,80 @@ export default function ViewTemplate() {
               <CloseIcon fontSize="small" />
             </IconButton>
           </DialogTitle>
+
+          {/* Errors pinned inside the dialog, outside the scrolling area */}
+          {(dialogError || showErrorSummary) && (
+            <Box
+              sx={{
+                px: { xs: 2, sm: 3 },
+                pb: 1.5,
+                display: "flex",
+                flexDirection: "column",
+                gap: 1,
+              }}
+              aria-live="polite"
+            >
+              {dialogError && (
+                <Alert
+                  severity="error"
+                  role="alert"
+                  onClose={() => setDialogError("")}
+                >
+                  {dialogError}
+                </Alert>
+              )}
+              {showErrorSummary && (
+                <Alert severity="error" role="alert">
+                  <Typography variant="body2" fontWeight={700}>
+                    Please fix the following before saving:
+                  </Typography>
+                  <Box
+                    component="ul"
+                    sx={{
+                      m: 0,
+                      mt: 0.5,
+                      pl: 2.5,
+                      maxHeight: 120,
+                      overflowY: "auto",
+                    }}
+                  >
+                    {errorList.map((message) => (
+                      <li key={message}>
+                        <Typography variant="body2">{message}</Typography>
+                      </li>
+                    ))}
+                  </Box>
+                </Alert>
+              )}
+            </Box>
+          )}
+
           <DialogContent dividers>
             <Stack spacing={3} sx={{ pt: 1 }}>
               {/* Basics */}
               <Box>
-                <SectionTitle hint="Core details of the template.">
+                <SectionTitle hint="Core details of the template. All fields are required.">
                   Basics
                 </SectionTitle>
                 <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
                   <TextField
+                    {...textProps("name")}
                     label="Template Name"
-                    name="name"
-                    autoComplete="off"
-                    value={form.name}
-                    onChange={(e) => updateField("name", e.target.value)}
-                    required
-                    fullWidth
+                    inputProps={{ maxLength: LIMITS.name.max }}
                   />
-                  <FormControl fullWidth required>
+                  <FormControl
+                    fullWidth
+                    required
+                    error={Boolean(fieldError("categoryId"))}
+                  >
                     <InputLabel id="edit-category-label">Category</InputLabel>
                     <Select
                       labelId="edit-category-label"
                       label="Category"
                       name="categoryId"
                       value={form.categoryId ?? ""}
-                      onChange={(e) =>
-                        updateField("categoryId", e.target.value)
-                      }
+                      onChange={handleCategoryChange}
+                      onBlur={() => markTouched("categoryId")}
                     >
                       {categories.map((c) => {
                         const id = c.categoryId ?? c.id;
@@ -1361,30 +1663,36 @@ export default function ViewTemplate() {
                         );
                       })}
                     </Select>
+                    {fieldError("categoryId") && (
+                      <FormHelperText>
+                        {fieldError("categoryId")}
+                      </FormHelperText>
+                    )}
                   </FormControl>
                   <TextField
-                    label="Short Description"
-                    name="shortDescription"
-                    autoComplete="off"
-                    value={form.shortDescription}
-                    onChange={(e) =>
-                      updateField("shortDescription", e.target.value)
-                    }
-                    multiline
-                    minRows={2}
-                    fullWidth
+                    {...textProps("language", "e.g. English, Hindi")}
+                    label="Language"
+                    inputProps={{ maxLength: LIMITS.language.max }}
                   />
                   <TextField
+                    {...textProps(
+                      "shortDescription",
+                      `${form.shortDescription.trim().length}/${LIMITS.shortDescription.max} characters`,
+                    )}
+                    label="Short Description"
+                    multiline
+                    minRows={2}
+                    inputProps={{ maxLength: LIMITS.shortDescription.max }}
+                  />
+                  <TextField
+                    {...textProps(
+                      "description",
+                      `${form.description.trim().length}/${LIMITS.description.max} characters`,
+                    )}
                     label="Description"
-                    name="description"
-                    autoComplete="off"
-                    value={form.description}
-                    onChange={(e) =>
-                      updateField("description", e.target.value)
-                    }
                     multiline
                     minRows={4}
-                    fullWidth
+                    inputProps={{ maxLength: LIMITS.description.max }}
                   />
                 </Box>
               </Box>
@@ -1399,13 +1707,22 @@ export default function ViewTemplate() {
                 <Stack spacing={3}>
                   <ThumbnailField
                     value={form.thumbnailUrl}
-                    onChange={(val) => updateField("thumbnailUrl", val)}
+                    onChange={(val) => {
+                      updateField("thumbnailUrl", val);
+                      markTouched("thumbnailUrl");
+                    }}
+                    onBlur={() => markTouched("thumbnailUrl")}
+                    error={fieldError("thumbnailUrl")}
                     disabled={saving}
                   />
                   <PhotoUploader
                     value={form.photos}
-                    onChange={(photos) => updateField("photos", photos)}
+                    onChange={(photos) => {
+                      updateField("photos", photos);
+                      markTouched("photos");
+                    }}
                     disabled={saving}
+                    validationError={fieldError("photos")}
                   />
                 </Stack>
               </Box>
@@ -1419,37 +1736,34 @@ export default function ViewTemplate() {
                 </SectionTitle>
                 <Box sx={grid3}>
                   <TextField
+                    {...textProps("price")}
                     label="Price"
-                    name="price"
                     type="number"
                     inputMode="decimal"
-                    value={form.price}
-                    onChange={(e) => updateField("price", e.target.value)}
                     inputProps={{ min: 0, step: "0.01" }}
-                    required
-                    fullWidth
                   />
                   <TextField
                     label="Currency"
                     name="currency"
-                    autoComplete="off"
-                    value={form.currency}
-                    onChange={(e) => updateField("currency", e.target.value)}
+                    value="INR"
                     required
                     fullWidth
+                    disabled
+                    // helperText="Currency is fixed to INR."
                   />
                   <TextField
+                    {...textProps(
+                      "validityDays",
+                      `Between ${LIMITS.validityDays.min} and ${LIMITS.validityDays.max} days`,
+                    )}
                     label="Validity (Days)"
-                    name="validityDays"
                     type="number"
                     inputMode="numeric"
-                    value={form.validityDays}
-                    onChange={(e) =>
-                      updateField("validityDays", e.target.value)
-                    }
-                    inputProps={{ min: 1, step: 1 }}
-                    required
-                    fullWidth
+                    inputProps={{
+                      min: LIMITS.validityDays.min,
+                      max: LIMITS.validityDays.max,
+                      step: 1,
+                    }}
                   />
                 </Box>
               </Box>
@@ -1458,11 +1772,15 @@ export default function ViewTemplate() {
 
               {/* Themes */}
               <Box>
-                <SectionTitle hint="Pick themes and set exactly one as the default.">
+                <SectionTitle hint="Pick at least one theme and set exactly one as the default.">
                   Themes
                 </SectionTitle>
 
-                <FormControl fullWidth>
+                <FormControl
+                  fullWidth
+                  required
+                  error={Boolean(fieldError("themeIds"))}
+                >
                   <InputLabel id="edit-themes-label">Themes</InputLabel>
                   <Select
                     labelId="edit-themes-label"
@@ -1471,6 +1789,7 @@ export default function ViewTemplate() {
                     value={form.themeIds}
                     label="Themes"
                     onChange={handleThemeChange}
+                    onBlur={() => markTouched("themeIds")}
                     renderValue={() => (
                       <Box
                         sx={{
@@ -1541,9 +1860,7 @@ export default function ViewTemplate() {
                   >
                     {themes.map((theme) => {
                       const id = String(getId(theme));
-                      const checked = form.themeIds
-                        .map(String)
-                        .includes(id);
+                      const checked = form.themeIds.map(String).includes(id);
                       const isDefault =
                         String(form.defaultThemeId) === id && checked;
                       return (
@@ -1561,11 +1878,7 @@ export default function ViewTemplate() {
                           />
                           <ThemeSwatch theme={theme} size={32} />
                           <Box sx={{ minWidth: 0, flex: "1 1 auto" }}>
-                            <Typography
-                              variant="body2"
-                              fontWeight={600}
-                              noWrap
-                            >
+                            <Typography variant="body2" fontWeight={600} noWrap>
                               {theme.name || `Theme ${id}`}
                             </Typography>
                             <Typography
@@ -1595,12 +1908,19 @@ export default function ViewTemplate() {
                       </MenuItem>
                     )}
                   </Select>
+                  {fieldError("themeIds") && (
+                    <FormHelperText>{fieldError("themeIds")}</FormHelperText>
+                  )}
                 </FormControl>
 
                 {selectedThemeObjects.length > 0 && (
                   <Box sx={{ mt: 2 }}>
-                    <Typography component="h4" variant="subtitle2" sx={{ mb: 1 }}>
-                      Default Theme
+                    <Typography
+                      component="h4"
+                      variant="subtitle2"
+                      sx={{ mb: 1 }}
+                    >
+                      Default Theme *
                     </Typography>
                     <Box
                       sx={{
@@ -1621,7 +1941,10 @@ export default function ViewTemplate() {
                             key={id}
                             aria-pressed={active}
                             aria-label={`Set ${theme.name || `Theme ${id}`} as the default theme`}
-                            onClick={() => updateField("defaultThemeId", id)}
+                            onClick={() => {
+                              updateField("defaultThemeId", id);
+                              markTouched("defaultThemeId");
+                            }}
                             sx={{
                               display: "flex",
                               alignItems: "center",
@@ -1631,7 +1954,9 @@ export default function ViewTemplate() {
                               border: "2px solid",
                               borderColor: active
                                 ? "primary.main"
-                                : "divider",
+                                : fieldError("defaultThemeId")
+                                  ? "error.main"
+                                  : "divider",
                               bgcolor: active
                                 ? "action.selected"
                                 : "background.paper",
@@ -1686,6 +2011,11 @@ export default function ViewTemplate() {
                         );
                       })}
                     </Box>
+                    {fieldError("defaultThemeId") && (
+                      <FormHelperText error sx={{ mt: 1 }}>
+                        {fieldError("defaultThemeId")}
+                      </FormHelperText>
+                    )}
                   </Box>
                 )}
               </Box>
@@ -1694,15 +2024,23 @@ export default function ViewTemplate() {
 
               {/* Pages */}
               <Box>
-                <SectionTitle hint="Choose the pages that belong to this template.">
-                  Pages
+                <SectionTitle hint="Choose at least one page that belongs to this template.">
+                  Pages *
                 </SectionTitle>
                 <Paper
                   variant="outlined"
-                  sx={{ borderRadius: 2, overflow: "hidden" }}
+                  sx={{
+                    borderRadius: 2,
+                    overflow: "hidden",
+                    borderColor: fieldError("pages") ? "error.main" : "divider",
+                  }}
                 >
                   <TableContainer sx={{ overflowX: "auto" }}>
-                    <Table size="small" aria-label="Template Pages" sx={{ minWidth: 560 }}>
+                    <Table
+                      size="small"
+                      aria-label="Template Pages"
+                      sx={{ minWidth: 560 }}
+                    >
                       <TableHead>
                         <TableRow>
                           <TableCell padding="checkbox" sx={{ width: 64 }}>
@@ -1742,7 +2080,10 @@ export default function ViewTemplate() {
                                 </Typography>
                               </TableCell>
                               <TableCell align="right">
-                                <Typography variant="body2" sx={{ fontVariantNumeric: "tabular-nums" }}>
+                                <Typography
+                                  variant="body2"
+                                  sx={{ fontVariantNumeric: "tabular-nums" }}
+                                >
                                   {price > 0
                                     ? formatMoney(price, form.currency)
                                     : "Free"}
@@ -1768,9 +2109,11 @@ export default function ViewTemplate() {
                             <TableCell colSpan={4} align="center">
                               <Box sx={{ py: 3 }}>
                                 <Typography color="text.secondary">
-                                  {pagesLoading
-                                    ? "Loading pages…"
-                                    : "No pages available for this category."}
+                                  {!form.categoryId
+                                    ? "Select a category to see its pages."
+                                    : pagesLoading
+                                      ? "Loading pages…"
+                                      : "No pages available for this category."}
                                 </Typography>
                               </Box>
                             </TableCell>
@@ -1780,6 +2123,11 @@ export default function ViewTemplate() {
                     </Table>
                   </TableContainer>
                 </Paper>
+                {fieldError("pages") && (
+                  <FormHelperText error sx={{ mt: 1 }}>
+                    {fieldError("pages")}
+                  </FormHelperText>
+                )}
               </Box>
 
               <Divider />
@@ -1790,19 +2138,30 @@ export default function ViewTemplate() {
                   Status
                 </SectionTitle>
                 <Box sx={{ maxWidth: 320 }}>
-                  <FormControl fullWidth>
+                  <FormControl
+                    fullWidth
+                    required
+                    error={Boolean(fieldError("status"))}
+                  >
                     <InputLabel id="edit-status-label">Status</InputLabel>
                     <Select
                       labelId="edit-status-label"
                       label="Status"
                       name="status"
                       value={form.status}
-                      onChange={(e) => updateField("status", e.target.value)}
+                      onChange={(e) => {
+                        updateField("status", e.target.value);
+                        markTouched("status", "pages");
+                      }}
+                      onBlur={() => markTouched("status")}
                     >
                       <MenuItem value="draft">Draft</MenuItem>
                       <MenuItem value="published">Published</MenuItem>
                       <MenuItem value="archived">Archived</MenuItem>
                     </Select>
+                    {fieldError("status") && (
+                      <FormHelperText>{fieldError("status")}</FormHelperText>
+                    )}
                   </FormControl>
                 </Box>
               </Box>
@@ -1826,7 +2185,7 @@ export default function ViewTemplate() {
             <Button
               type="submit"
               variant="contained"
-              disabled={saving}
+              disabled={saving || Boolean(pagesLoading)}
               sx={{ minHeight: 44, width: { xs: "100%", sm: "auto" } }}
               startIcon={
                 saving ? (
@@ -1869,7 +2228,20 @@ export default function ViewTemplate() {
           </IconButton>
         </DialogTitle>
         <DialogContent dividers>
-          <Typography id="delete-template-description" sx={{ overflowWrap: "anywhere" }}>
+          {deleteError && (
+            <Alert
+              severity="error"
+              role="alert"
+              sx={{ mb: 2 }}
+              onClose={() => setDeleteError("")}
+            >
+              {deleteError}
+            </Alert>
+          )}
+          <Typography
+            id="delete-template-description"
+            sx={{ overflowWrap: "anywhere" }}
+          >
             Delete <strong>{selectedTemplate?.name || "this template"}</strong>?
             This permanently removes the template and cannot be undone.
           </Typography>

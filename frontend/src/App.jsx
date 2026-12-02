@@ -40,7 +40,7 @@ import SiteAdminManagePages from "./Mycomponent/SiteAdminManagePages";
 import SiteAdminEmployees from "./Mycomponent/SiteAdminEmployees";
 import ArrangeTemplatePages from "./Mycomponent/ArrangeTemplatePages";
 import SiteAdminNews from "./Mycomponent/SiteAdminNews";
-import SiteAdminGalary from "./Mycomponent/SiteAdminGalary";
+import SiteAdminGallery from "./Mycomponent/SiteAdminGallery";
 import SiteAdminSlider from "./Mycomponent/SiteAdminSlider";
 import SiteAdminData from "./Mycomponent/SiteAdminData";
 import SiteAdminThemePage from "./Mycomponent/SiteAdminThemePage";
@@ -71,7 +71,7 @@ function App() {
           <Route path="employees" element={<SiteAdminEmployees />} />
           <Route path="news" element={<SiteAdminNews />} />
           <Route path="slider" element={<SiteAdminSlider />} />
-          <Route path="gallery" element={<SiteAdminGalary />} />
+          <Route path="gallery" element={<SiteAdminGallery />} />
           <Route path="header-footer" element={<SiteHeader />} />
           <Route path="data" element={<SiteAdminData />} />
           <Route path="data/:tableName" element={<SiteAdminData />} />

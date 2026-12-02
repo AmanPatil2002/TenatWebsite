@@ -56,6 +56,126 @@ const EMPTY_FORM = {
   pageIds: [],
 };
 
+/* ------------------------------- Validation -------------------------------- */
+
+const LIMITS = {
+  name: { min: 3, max: 150 },
+  language: { min: 2, max: 50 },
+  shortDescription: { min: 10, max: 300 },
+  description: { min: 30, max: 5000 },
+  price: { max: 10000000 },
+  validityDays: { min: 1, max: 365 },
+};
+
+const isValidHttpUrl = (value) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+const validateText = (label, value, { min, max }) => {
+  const text = String(value ?? "").trim();
+  if (!text) return `${label} is required.`;
+  if (text.length < min) return `${label} must be at least ${min} characters.`;
+  if (text.length > max) return `${label} must be at most ${max} characters.`;
+  return "";
+};
+
+/* Returns an object of { fieldName: "error message" }. Empty object = valid. */
+const validateForm = (form) => {
+  const errors = {};
+
+  if (!form.categoryId) errors.categoryId = "Please select a category.";
+
+  const nameError = validateText("Template name", form.name, LIMITS.name);
+  if (nameError) errors.name = nameError;
+
+  if (!String(form.currency || "").trim()) {
+    errors.currency = "Currency is required.";
+  }
+
+  const languageError = validateText(
+    "Language",
+    form.language,
+    LIMITS.language,
+  );
+  if (languageError) {
+    errors.language = languageError;
+  } else if (!/^[\p{L}\s,/&()-]+$/u.test(form.language.trim())) {
+    errors.language = "Language can contain only letters, spaces and , / & ( ) -";
+  }
+
+  const shortError = validateText(
+    "Short description",
+    form.shortDescription,
+    LIMITS.shortDescription,
+  );
+  if (shortError) errors.shortDescription = shortError;
+
+  const descriptionError = validateText(
+    "Description",
+    form.description,
+    LIMITS.description,
+  );
+  if (descriptionError) errors.description = descriptionError;
+
+  const thumbnail = String(form.thumbnailUrl || "").trim();
+  if (!thumbnail) {
+    errors.thumbnailUrl = "Thumbnail URL is required.";
+  } else if (!isValidHttpUrl(thumbnail)) {
+    errors.thumbnailUrl =
+      "Enter a valid URL starting with http:// or https://";
+  }
+
+  if (parsePhotos(form.photos).length < 1) {
+    errors.photos = "Please upload at least one photo.";
+  }
+
+  if (!form.themeIds.length) {
+    errors.themeIds = "Please select at least one theme.";
+  }
+
+  if (!form.pageIds.length) {
+    errors.pageIds = "Please select at least one page.";
+  }
+
+  const priceText = String(form.price ?? "").trim();
+  if (priceText === "") {
+    errors.price = "Template price is required.";
+  } else if (!Number.isFinite(Number(priceText)) || Number(priceText) <= 0) {
+    errors.price = "Price must be greater than 0.";
+  } else if (!/^\d+(\.\d{1,2})?$/.test(priceText)) {
+    errors.price = "Price can have at most 2 decimal places.";
+  } else if (Number(priceText) > LIMITS.price.max) {
+    errors.price = `Price cannot exceed ${LIMITS.price.max.toLocaleString("en-IN")}.`;
+  }
+
+  const validityText = String(form.validityDays ?? "").trim();
+  if (validityText === "") {
+    errors.validityDays = "Validity is required.";
+  } else if (!/^\d+$/.test(validityText)) {
+    errors.validityDays = "Validity must be a whole number of days.";
+  } else if (
+    Number(validityText) < LIMITS.validityDays.min ||
+    Number(validityText) > LIMITS.validityDays.max
+  ) {
+    errors.validityDays = `Validity must be between ${LIMITS.validityDays.min} and ${LIMITS.validityDays.max} days.`;
+  }
+
+  if (!form.status) {
+    errors.status = "Please select a status.";
+  } else if (form.status !== "draft") {
+    errors.status = "Only the Draft status is allowed.";
+  }
+
+  return errors;
+};
+
+/* --------------------------------- Helpers --------------------------------- */
+
 const authConfig = (extraHeaders = {}) => {
   const token =
     localStorage.getItem("token") ||
@@ -93,7 +213,7 @@ const getArray = (response) => {
   return [];
 };
 
-const parsePhotos = (photos) => {
+function parsePhotos(photos) {
   if (Array.isArray(photos)) {
     return photos.filter((photo) => typeof photo === "string" && photo.trim());
   }
@@ -119,7 +239,7 @@ const parsePhotos = (photos) => {
   } catch {
     return /^https?:\/\//i.test(photos.trim()) ? [photos.trim()] : [];
   }
-};
+}
 
 const getPagePrice = (page) =>
   Number(page?.price ?? page?.pagePrice ?? page?.amount ?? 0) || 0;
@@ -161,7 +281,12 @@ function SectionHeader({ icon, title, description }) {
   );
 }
 
-function MultiplePhotoUpload({ value = [], onChange, disabled = false }) {
+function MultiplePhotoUpload({
+  value = [],
+  onChange,
+  disabled = false,
+  validationError = "",
+}) {
   const inputRef = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -264,6 +389,7 @@ function MultiplePhotoUpload({ value = [], onChange, disabled = false }) {
         aria-label="Upload template photos"
         aria-describedby="template-photo-upload-help"
         aria-disabled={disabled || uploading}
+        aria-invalid={Boolean(validationError)}
         tabIndex={disabled || uploading ? -1 : 0}
         onKeyDown={(event) => {
           if (
@@ -277,7 +403,7 @@ function MultiplePhotoUpload({ value = [], onChange, disabled = false }) {
         }}
         sx={{
           border: "1.5px dashed",
-          borderColor: "divider",
+          borderColor: validationError ? "error.main" : "divider",
           borderRadius: 2,
           p: 3,
           textAlign: "center",
@@ -286,7 +412,11 @@ function MultiplePhotoUpload({ value = [], onChange, disabled = false }) {
           transition: "all 120ms ease",
           "&:hover": {
             bgcolor: disabled || uploading ? "grey.50" : "action.hover",
-            borderColor: disabled || uploading ? "divider" : "primary.main",
+            borderColor: validationError
+              ? "error.main"
+              : disabled || uploading
+                ? "divider"
+                : "primary.main",
           },
         }}
       >
@@ -306,11 +436,11 @@ function MultiplePhotoUpload({ value = [], onChange, disabled = false }) {
           {uploading ? (
             <CircularProgress size={22} />
           ) : (
-            <CloudUploadOutlined color="primary" />
+            <CloudUploadOutlined color={validationError ? "error" : "primary"} />
           )}
         </Box>
         <Typography variant="subtitle2" fontWeight={600}>
-          {uploading ? "Uploading photos..." : "Click to upload photos"}
+          {uploading ? "Uploading photos..." : "Click to upload photos *"}
         </Typography>
         <Typography
           id="template-photo-upload-help"
@@ -320,6 +450,12 @@ function MultiplePhotoUpload({ value = [], onChange, disabled = false }) {
           Multiple images supported · PNG, JPG, WEBP · max 10 MB each
         </Typography>
       </Box>
+
+      {validationError && (
+        <FormHelperText error sx={{ mt: 1 }}>
+          {validationError}
+        </FormHelperText>
+      )}
 
       {error && (
         <Alert severity="error" role="alert" sx={{ mt: 2 }}>
@@ -408,6 +544,20 @@ export default function AddTemplate() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [touched, setTouched] = useState({});
+  const [submitted, setSubmitted] = useState(false);
+
+  /* Always-current validation result for the whole form */
+  const errors = useMemo(() => validateForm(form), [form]);
+
+  /* Show an error only after the field was touched or a submit was attempted */
+  const fieldError = (name) =>
+    touched[name] || submitted ? errors[name] || "" : "";
+
+  const markTouched = (name) =>
+    setTouched((previous) =>
+      previous[name] ? previous : { ...previous, [name]: true },
+    );
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -502,10 +652,12 @@ export default function AddTemplate() {
     setPages([]);
     setPagesLoading(Boolean(value));
     setError("");
+    markTouched("categoryId");
   };
 
   const handlePhotoChange = (photos) => {
     setForm((previous) => ({ ...previous, photos }));
+    markTouched("photos");
   };
 
   const handleThemeChange = (event) => {
@@ -514,6 +666,7 @@ export default function AddTemplate() {
       ...previous,
       themeIds: typeof values === "string" ? values.split(",") : values,
     }));
+    markTouched("themeIds");
   };
 
   const handlePageChange = (event) => {
@@ -522,6 +675,22 @@ export default function AddTemplate() {
       ...previous,
       pageIds: typeof values === "string" ? values.split(",") : values,
     }));
+    markTouched("pageIds");
+  };
+
+  /* Props shared by all plain TextFields */
+  const textProps = (name, hint) => {
+    const message = fieldError(name);
+    return {
+      name,
+      value: form[name],
+      onChange: handleChange,
+      onBlur: () => markTouched(name),
+      error: Boolean(message),
+      helperText: message || hint || undefined,
+      required: true,
+      fullWidth: true,
+    };
   };
 
   const filteredPages = useMemo(() => {
@@ -548,24 +717,12 @@ export default function AddTemplate() {
     event.preventDefault();
     setError("");
     setSuccess("");
+    setSubmitted(true);
 
-    if (!form.categoryId) {
-      setError("Please select a category.");
-      return;
-    }
-    if (!form.name.trim()) {
-      setError("Please enter a template name.");
-      return;
-    }
-    if (form.price === "" || !(Number(form.price) > 0)) {
-      setError("Please enter a template price greater than 0.");
-      return;
-    }
-    if (
-      !Number.isInteger(Number(form.validityDays)) ||
-      Number(form.validityDays) < 1
-    ) {
-      setError("Validity must be a positive whole number of days.");
+    if (Object.keys(errors).length > 0) {
+      setError(
+        "Please fix the highlighted fields before saving the template.",
+      );
       return;
     }
 
@@ -575,10 +732,10 @@ export default function AddTemplate() {
       const payload = {
         categoryId: Number(form.categoryId),
         name: form.name.trim(),
-        language: form.language.trim() || null,
-        shortDescription: form.shortDescription.trim() || null,
-        description: form.description.trim() || null,
-        thumbnailUrl: form.thumbnailUrl.trim() || null,
+        language: form.language.trim(),
+        shortDescription: form.shortDescription.trim(),
+        description: form.description.trim(),
+        thumbnailUrl: form.thumbnailUrl.trim(),
         photos: parsePhotos(form.photos),
         price: Number(form.price),
         currency: form.currency.trim().toUpperCase(),
@@ -598,6 +755,8 @@ export default function AddTemplate() {
       setForm({ ...EMPTY_FORM });
       setPages([]);
       setPagesLoading(false);
+      setTouched({});
+      setSubmitted(false);
     } catch (err) {
       console.error("Create template failed:", err);
       const responseData = err.response?.data;
@@ -641,6 +800,8 @@ export default function AddTemplate() {
     setForm({ ...EMPTY_FORM });
     setPages([]);
     setPagesLoading(false);
+    setTouched({});
+    setSubmitted(false);
     setError("");
     setSuccess("");
   };
@@ -704,7 +865,7 @@ export default function AddTemplate() {
         </Typography>
         <Typography color="text.secondary" sx={{ mt: 1, maxWidth: 720 }}>
           Create a template, upload photos, and select its category, themes, and
-          pages.
+          pages. All fields are required.
         </Typography>
       </Box>
 
@@ -730,6 +891,7 @@ export default function AddTemplate() {
       <Paper
         component="form"
         onSubmit={handleSubmit}
+        noValidate
         variant="outlined"
         sx={{ borderRadius: 2, overflow: "hidden" }}
       >
@@ -743,7 +905,11 @@ export default function AddTemplate() {
             />
 
             <Box sx={gridSx}>
-              <FormControl fullWidth required>
+              <FormControl
+                fullWidth
+                required
+                error={Boolean(fieldError("categoryId"))}
+              >
                 <InputLabel id="category-label">Category</InputLabel>
                 <Select
                   labelId="category-label"
@@ -751,6 +917,7 @@ export default function AddTemplate() {
                   value={form.categoryId}
                   label="Category"
                   onChange={handleCategoryChange}
+                  onBlur={() => markTouched("categoryId")}
                 >
                   {!categories.length && (
                     <MenuItem disabled value="">
@@ -763,60 +930,57 @@ export default function AddTemplate() {
                     </MenuItem>
                   ))}
                 </Select>
-                {!categories.length && (
+                {(fieldError("categoryId") || !categories.length) && (
                   <FormHelperText>
-                    Create a category before adding a template.
+                    {fieldError("categoryId") ||
+                      "Create a category before adding a template."}
                   </FormHelperText>
                 )}
               </FormControl>
 
               <TextField
+                {...textProps("name")}
                 label="Template Name"
-                name="name"
-                value={form.name}
-                onChange={handleChange}
-                required
-                fullWidth
-                inputProps={{ maxLength: 150 }}
+                inputProps={{ maxLength: LIMITS.name.max }}
               />
 
               <TextField
                 label="Currency"
                 name="currency"
-                value="INR"
+                value={form.currency}
                 disabled
+                required
                 fullWidth
               />
 
               <TextField
+                {...textProps("language", "e.g. English, Hindi")}
                 label="Language"
-                name="language"
-                value={form.language}
-                onChange={handleChange}
-                fullWidth
+                inputProps={{ maxLength: LIMITS.language.max }}
               />
 
               <Box sx={{ gridColumn: { xs: "auto", sm: "span 2" } }}>
                 <TextField
+                  {...textProps(
+                    "shortDescription",
+                    `${form.shortDescription.trim().length}/${LIMITS.shortDescription.max} characters`,
+                  )}
                   label="Short Description"
-                  name="shortDescription"
-                  value={form.shortDescription}
-                  onChange={handleChange}
-                  fullWidth
-                  inputProps={{ maxLength: 300 }}
+                  inputProps={{ maxLength: LIMITS.shortDescription.max }}
                 />
               </Box>
             </Box>
 
             <Box sx={{ mt: 2 }}>
               <TextField
+                {...textProps(
+                  "description",
+                  `${form.description.trim().length}/${LIMITS.description.max} characters`,
+                )}
                 label="Description"
-                name="description"
-                value={form.description}
-                onChange={handleChange}
-                fullWidth
                 multiline
                 minRows={4}
+                inputProps={{ maxLength: LIMITS.description.max }}
               />
             </Box>
           </Box>
@@ -832,16 +996,15 @@ export default function AddTemplate() {
             />
 
             <TextField
+              {...textProps(
+                "thumbnailUrl",
+                "Main image URL. Gallery photos can be uploaded below.",
+              )}
               label="Thumbnail URL"
-              name="thumbnailUrl"
-              value={form.thumbnailUrl}
-              onChange={handleChange}
-              fullWidth
               placeholder="https://example.com/thumbnail.jpg"
-              helperText="Optional main image URL. Additional photos can be uploaded below."
             />
 
-            {form.thumbnailUrl && (
+            {form.thumbnailUrl && isValidHttpUrl(form.thumbnailUrl.trim()) && (
               <Box
                 sx={{
                   mt: 2,
@@ -850,8 +1013,9 @@ export default function AddTemplate() {
                 }}
               >
                 <Box
+                  key={form.thumbnailUrl}
                   component="img"
-                  src={form.thumbnailUrl}
+                  src={form.thumbnailUrl.trim()}
                   alt="Template thumbnail preview"
                   onError={(event) => {
                     event.currentTarget.style.display = "none";
@@ -874,6 +1038,7 @@ export default function AddTemplate() {
                 value={form.photos}
                 onChange={handlePhotoChange}
                 disabled={saving}
+                validationError={fieldError("photos")}
               />
             </Box>
           </Box>
@@ -898,7 +1063,11 @@ export default function AddTemplate() {
                 },
               }}
             >
-              <FormControl fullWidth>
+              <FormControl
+                fullWidth
+                required
+                error={Boolean(fieldError("themeIds"))}
+              >
                 <InputLabel id="themes-label">Themes</InputLabel>
                 <Select
                   labelId="themes-label"
@@ -907,6 +1076,7 @@ export default function AddTemplate() {
                   value={form.themeIds}
                   label="Themes"
                   onChange={handleThemeChange}
+                  onBlur={() => markTouched("themeIds")}
                   renderValue={(selected) => {
                     const chosen = themes.filter((theme) =>
                       selected.map(String).includes(String(getId(theme))),
@@ -1007,16 +1177,19 @@ export default function AddTemplate() {
                   ))}
                 </Select>
                 <FormHelperText>
-                  {themes.length
-                    ? "Select one or more themes."
-                    : "No themes are available yet."}
+                  {fieldError("themeIds") ||
+                    (themes.length
+                      ? "Select one or more themes."
+                      : "No themes are available yet.")}
                 </FormHelperText>
               </FormControl>
 
               <Box>
                 <FormControl
                   fullWidth
+                  required
                   disabled={!form.categoryId || pagesLoading}
+                  error={Boolean(fieldError("pageIds"))}
                 >
                   <InputLabel id="pages-label">Pages</InputLabel>
                   <Select
@@ -1026,6 +1199,7 @@ export default function AddTemplate() {
                     value={form.pageIds}
                     label="Pages"
                     onChange={handlePageChange}
+                    onBlur={() => markTouched("pageIds")}
                     renderValue={(selected) =>
                       filteredPages
                         .filter((page) =>
@@ -1054,11 +1228,12 @@ export default function AddTemplate() {
                     ))}
                   </Select>
                   <FormHelperText>
-                    {form.categoryId
-                      ? pagesLoading
-                        ? "Loading all pages for this category..."
-                        : "Only pages added to this category are shown."
-                      : "Select a category first to see its pages."}
+                    {fieldError("pageIds") ||
+                      (form.categoryId
+                        ? pagesLoading
+                          ? "Loading all pages for this category..."
+                          : "Only pages added to this category are shown."
+                        : "Select a category first to see its pages.")}
                   </FormHelperText>
                 </FormControl>
 
@@ -1084,28 +1259,27 @@ export default function AddTemplate() {
 
             <Box sx={gridSx}>
               <TextField
+                {...textProps("price")}
                 label="Template Price"
-                name="price"
                 type="number"
-                value={form.price}
-                onChange={handleChange}
-                required
-                fullWidth
                 inputProps={{ min: 0, step: "0.01" }}
               />
 
               <TextField
+                {...textProps(
+                  "validityDays",
+                  `Between ${LIMITS.validityDays.min} and ${LIMITS.validityDays.max} days`,
+                )}
                 label="Validity (days)"
-                name="validityDays"
                 type="number"
-                value={form.validityDays}
-                onChange={handleChange}
-                required
-                fullWidth
-                inputProps={{ min: 1, step: 1 }}
+                inputProps={{ min: 1, max: 365, step: 1 }}
               />
 
-              <FormControl fullWidth required>
+              <FormControl
+                fullWidth
+                required
+                error={Boolean(fieldError("status"))}
+              >
                 <InputLabel id="status-label">Status</InputLabel>
                 <Select
                   labelId="status-label"
@@ -1113,11 +1287,13 @@ export default function AddTemplate() {
                   value={form.status}
                   label="Status"
                   onChange={handleChange}
+                  onBlur={() => markTouched("status")}
                 >
                   <MenuItem value="draft">Draft</MenuItem>
-                  <MenuItem value="published">Published</MenuItem>
-                  <MenuItem value="archived">Archived</MenuItem>
                 </Select>
+                {fieldError("status") && (
+                  <FormHelperText>{fieldError("status")}</FormHelperText>
+                )}
               </FormControl>
             </Box>
           </Box>

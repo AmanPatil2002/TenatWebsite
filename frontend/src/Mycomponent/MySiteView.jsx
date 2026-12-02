@@ -903,9 +903,10 @@ const buildSrcDoc = ({
     hydrateSiteData(html, siteData) || "<p>This page has no content yet.</p>";
 
   const hasSliderMarker = SLIDER_MARKER.test(pageHtml);
-  const sliderHtml = (isHome || hasSliderMarker)
-    ? renderSlider(slides, resolveMediaImage, escapeHtml)
-    : "";
+  const sliderHtml =
+    isHome || hasSliderMarker
+      ? renderSlider(slides, resolveMediaImage, escapeHtml)
+      : "";
 
   const bodyHtml = hasSliderMarker
     ? pageHtml.replace(SLIDER_MARKER, () => sliderHtml)
@@ -1476,6 +1477,7 @@ function SiteFooter({
             </Box>
           )}
 
+          {/* ---- Quick links: stacked vertically ---- */}
           {hasLinks && (
             <Box
               component="nav"
@@ -1485,14 +1487,10 @@ function SiteFooter({
               <FooterHeading>Quick links</FooterHeading>
               <Box
                 sx={{
-                  display: "grid",
-                  gridTemplateColumns: {
-                    xs: "1fr",
-                    sm: "repeat(2, minmax(0, 1fr))",
-                    md: "repeat(3, minmax(0, 1fr))",
-                  },
-                  columnGap: 2,
-                  rowGap: 1,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "stretch",
+                  gap: 1,
                   maxHeight: linkCap ? 240 : "none",
                   overflowY: linkCap ? "auto" : "visible",
                   pr: linkCap ? 1 : 0,
@@ -1518,7 +1516,6 @@ function SiteFooter({
                         textAlign: "left",
                         font: "inherit",
                         fontWeight: isActive ? 700 : 400,
-                        justifySelf: "stretch",
                         minWidth: 0,
                         overflow: "hidden",
                         textOverflow: "ellipsis",
@@ -2047,7 +2044,7 @@ export default function MySiteView() {
       >
         <Stack
           direction="row"
-          sx={{ alignItems: "center",minWidth: 0 }}
+          sx={{ alignItems: "center", minWidth: 0 }}
           spacing={1.5}
         >
           <Button

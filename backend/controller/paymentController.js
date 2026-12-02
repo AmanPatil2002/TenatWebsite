@@ -188,6 +188,9 @@ const createPayment = async (req, res) => {
 
     const { _mail, ...payload } = result;
 
+    await provisionSiteDatabase(payload.siteId);
+    payload.siteProvisionStatus = "ready";
+
     // fire-and-forget: an email failure must not fail an already committed payment
     if (_mail?.to) {
       sendPaymentEmail({
@@ -197,9 +200,6 @@ const createPayment = async (req, res) => {
         currency: payload.currency,
       }).catch((err) => console.error("Payment email failed:", err));
     }
-
-    await provisionSiteDatabase(payload.siteId);
-    payload.siteProvisionStatus = "ready";
 
     return res.status(201).json({ message: "Payment saved", ...payload });
   } catch (error) {

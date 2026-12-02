@@ -186,89 +186,99 @@ const createBugReport = (req, res) => {
     return res.status(status).json({ message });
   };
 
-  if (
-    typeof title !== "string" ||
-    !title.trim() ||
-    typeof description !== "string" ||
-    !description.trim()
-  ) {
-    return reject(400, "Title and description are required");
-  }
-  if (Buffer.byteLength(description.trim(), "utf8") > MAX_DESCRIPTION_BYTES) {
-    return reject(400, "Description must be 65535 bytes or fewer");
-  }
-  if (title.trim().length > 190) {
-    return reject(400, "Title must be 190 characters or less");
-  }
-  if (!TYPES.includes(type)) {
-    return reject(400, "Invalid type");
-  }
-  if (!SEVERITIES.includes(severity)) {
-    return reject(400, "Invalid severity");
-  }
-  if (!isValidScreenshotUrl(reportScreenshotUrl)) {
-    return reject(400, "Invalid screenshot URL");
-  }
-  if (reportScreenshotUrl && reportScreenshotUrl.length > 500) {
-    return reject(400, "Screenshot URL is too long");
-  }
-
-  // Normalize siteId: empty string / undefined -> null; otherwise must be a valid id.
-  let siteId = null;
-  if (rawSiteId !== null && rawSiteId !== undefined && rawSiteId !== "") {
-    siteId = normalizeId(rawSiteId);
-    if (siteId === null) {
-      return reject(400, "Invalid site id");
-    }
-  }
-
-  const insertReport = () => {
-    const sql = `
-      INSERT INTO bugreports
-        (reportedBy, siteId, title, description, screenshotUrl, type, severity)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`;
-    db.query(
-      sql,
-      [
-        String(userId),
-        siteId,
-        title.trim(),
-        description.trim(),
-        reportScreenshotUrl,
-        type,
-        severity,
-      ],
-      (err, result) => {
-        if (err) {
-          console.error("createBugReport:", err);
-          removeUploadedScreenshot(req);
-          return res.status(500).json({ message: "Failed to submit report" });
-        }
-        res.status(201).json({ message: "Report submitted", id: String(result.insertId) });
-      }
-    );
+  const cleanupOnError = (error) => {
+    console.error("createBugReport unexpected error:", error);
+    removeUploadedScreenshot(req);
+    return res.status(500).json({ message: "Failed to submit report" });
   };
 
-  if (siteId) {
-    const siteSql = isAdmin(req.user)
-      ? "SELECT id FROM sites WHERE id = ?"
-      : "SELECT id FROM sites WHERE id = ? AND userId = ?";
-    const siteParams = isAdmin(req.user) ? [siteId] : [siteId, String(userId)];
+  try {
+    if (
+      typeof title !== "string" ||
+      !title.trim() ||
+      typeof description !== "string" ||
+      !description.trim()
+    ) {
+      return reject(400, "Title and description are required");
+    }
+    if (Buffer.byteLength(description.trim(), "utf8") > MAX_DESCRIPTION_BYTES) {
+      return reject(400, "Description must be 65535 bytes or fewer");
+    }
+    if (title.trim().length > 190) {
+      return reject(400, "Title must be 190 characters or less");
+    }
+    if (!TYPES.includes(type)) {
+      return reject(400, "Invalid type");
+    }
+    if (!SEVERITIES.includes(severity)) {
+      return reject(400, "Invalid severity");
+    }
+    if (!isValidScreenshotUrl(reportScreenshotUrl)) {
+      return reject(400, "Invalid screenshot URL");
+    }
+    if (reportScreenshotUrl && reportScreenshotUrl.length > 500) {
+      return reject(400, "Screenshot URL is too long");
+    }
 
-    db.query(siteSql, siteParams, (err, rows) => {
-      if (err) {
-        console.error("createBugReport site check:", err);
-        removeUploadedScreenshot(req);
-        return res.status(500).json({ message: "Server error" });
+    // Normalize siteId: empty string / undefined -> null; otherwise must be a valid id.
+    let siteId = null;
+    if (rawSiteId !== null && rawSiteId !== undefined && rawSiteId !== "") {
+      siteId = normalizeId(rawSiteId);
+      if (siteId === null) {
+        return reject(400, "Invalid site id");
       }
-      if (rows.length === 0) {
-        removeUploadedScreenshot(req);
-        return res.status(403).json({ message: "You do not have access to this site" });
-      }
+    }
+
+    const insertReport = () => {
+      const sql = `
+        INSERT INTO bugreports
+          (reportedBy, siteId, title, description, screenshotUrl, type, severity)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`;
+      db.query(
+        sql,
+        [
+          String(userId),
+          siteId,
+          title.trim(),
+          description.trim(),
+          reportScreenshotUrl,
+          type,
+          severity,
+        ],
+        (err, result) => {
+          if (err) {
+            console.error("createBugReport:", err);
+            removeUploadedScreenshot(req);
+            return res.status(500).json({ message: "Failed to submit report" });
+          }
+          res.status(201).json({ message: "Report submitted", id: String(result.insertId) });
+        }
+      );
+    };
+
+    if (siteId) {
+      const siteSql = isAdmin(req.user)
+        ? "SELECT id FROM sites WHERE id = ?"
+        : "SELECT id FROM sites WHERE id = ? AND userId = ?";
+      const siteParams = isAdmin(req.user) ? [siteId] : [siteId, String(userId)];
+
+      db.query(siteSql, siteParams, (err, rows) => {
+        if (err) {
+          console.error("createBugReport site check:", err);
+          removeUploadedScreenshot(req);
+          return res.status(500).json({ message: "Server error" });
+        }
+        if (rows.length === 0) {
+          removeUploadedScreenshot(req);
+          return res.status(403).json({ message: "You do not have access to this site" });
+        }
+        insertReport();
+      });
+    } else {
       insertReport();
-    });
-  } else {
-    insertReport();
+    }
+  } catch (error) {
+    cleanupOnError(error);
   }
 };
 

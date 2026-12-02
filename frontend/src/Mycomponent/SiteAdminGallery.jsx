@@ -8,6 +8,7 @@ import {
   Chip,
   CircularProgress,
   Divider,
+  FormHelperText,
   IconButton,
   MenuItem,
   Paper,
@@ -98,6 +99,46 @@ const EMPTY_FORM = {
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
+const LIMITS = {
+  title:   { min: 3,  max: 150 },
+  caption: { min: 10, max: 500 },
+  altText: { min: 3,  max: 255 },
+};
+
+function validateGalleryForm(form) {
+  const errors = {};
+  if (!form.imageUrl) errors.imageUrl = "Please upload an image.";
+
+  const title = form.title.trim();
+  if (!title) {
+    errors.title = "Title is required.";
+  } else if (title.length < LIMITS.title.min) {
+    errors.title = `Title must be at least ${LIMITS.title.min} characters.`;
+  } else if (title.length > LIMITS.title.max) {
+    errors.title = `Title must be at most ${LIMITS.title.max} characters.`;
+  }
+
+  const caption = form.caption.trim();
+  if (!caption) {
+    errors.caption = "Caption is required.";
+  } else if (caption.length < LIMITS.caption.min) {
+    errors.caption = `Caption must be at least ${LIMITS.caption.min} characters.`;
+  } else if (caption.length > LIMITS.caption.max) {
+    errors.caption = `Caption must be at most ${LIMITS.caption.max} characters.`;
+  }
+
+  const altText = form.altText.trim();
+  if (!altText) {
+    errors.altText = "Alt text is required.";
+  } else if (altText.length < LIMITS.altText.min) {
+    errors.altText = `Alt text must be at least ${LIMITS.altText.min} characters.`;
+  } else if (altText.length > LIMITS.altText.max) {
+    errors.altText = `Alt text must be at most ${LIMITS.altText.max} characters.`;
+  }
+
+  return errors;
+}
+
 export default function SiteAdminGalary() {
   const theme = useTheme();
   const { baseUrl, authConfig } = useOutletContext();
@@ -123,6 +164,14 @@ export default function SiteAdminGalary() {
   const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [touched, setTouched] = useState({});
+  const [submitted, setSubmitted] = useState(false);
+
+  const fieldErrors = validateGalleryForm(form);
+  const fieldError = (name) =>
+    touched[name] || submitted ? fieldErrors[name] || "" : "";
+  const markTouched = (name) =>
+    setTouched((prev) => (prev[name] ? prev : { ...prev, [name]: true }));
 
   const loadGallery = useCallback(async () => {
     try {
@@ -163,14 +212,18 @@ export default function SiteAdminGalary() {
     };
   }, [authConfig, galleryUrl]);
 
-  const updateField = (name) => (event) =>
+  const updateField = (name) => (event) => {
     setForm((current) => ({ ...current, [name]: event.target.value }));
+    markTouched(name);
+  };
 
   const startNew = () => {
     setEditingId(null);
     setForm({ ...EMPTY_FORM });
     setError("");
     setNotice("");
+    setTouched({});
+    setSubmitted(false);
   };
 
   const editImage = (item) => {
@@ -185,6 +238,8 @@ export default function SiteAdminGalary() {
     });
     setError("");
     setNotice("");
+    setTouched({});
+    setSubmitted(false);
   };
 
   const handleFileChange = async (event) => {
@@ -228,10 +283,8 @@ export default function SiteAdminGalary() {
 
   const saveImage = async (event) => {
     event.preventDefault();
-    if (!form.imageUrl) {
-      setError("Upload an image before saving.");
-      return;
-    }
+    setSubmitted(true);
+    if (Object.keys(validateGalleryForm(form)).length > 0) return;
 
     setSaving(true);
     setError("");
@@ -487,14 +540,18 @@ export default function SiteAdminGalary() {
                   sx={{
                     py: 4,
                     borderRadius: 2,
-                    borderStyle: "dashed",
+                    borderStyle: fieldError("imageUrl") ? "solid" : "dashed",
+                    borderColor: fieldError("imageUrl")
+                      ? "error.main"
+                      : theme.palette.divider,
+                    borderWidth: fieldError("imageUrl") ? 2 : 1.5,
                     flexDirection: "column",
                     gap: 0.75,
                     textTransform: "none",
                     fontWeight: 600,
-                    color: "text.secondary",
+                    color: fieldError("imageUrl") ? "error.main" : "text.secondary",
                     "&:hover": {
-                      borderStyle: "dashed",
+                      borderStyle: fieldError("imageUrl") ? "solid" : "dashed",
                       bgcolor: alpha(theme.palette.primary.main, 0.04),
                     },
                   }}
@@ -507,7 +564,7 @@ export default function SiteAdminGalary() {
                       display: "grid",
                       placeItems: "center",
                       bgcolor: alpha(theme.palette.primary.main, 0.1),
-                      color: "primary.main",
+                      color: fieldError("imageUrl") ? "error.main" : "primary.main",
                     }}
                   >
                     {uploading ? (
@@ -519,12 +576,17 @@ export default function SiteAdminGalary() {
                   <span>{uploading ? "Uploading…" : "Upload image"}</span>
                   <Typography
                     variant="caption"
-                    color="text.secondary"
+                    color={fieldError("imageUrl") ? "error.main" : "text.secondary"}
                     fontWeight={400}
                   >
                     JPG, PNG, WEBP or GIF · max 5 MB
                   </Typography>
                 </Button>
+              )}
+              {fieldError("imageUrl") && (
+                <FormHelperText error sx={{ mt: 1 }}>
+                  {fieldError("imageUrl")}
+                </FormHelperText>
               )}
             </Box>
 
@@ -535,6 +597,8 @@ export default function SiteAdminGalary() {
               slotProps={{ htmlInput: { maxLength: 150 } }}
               fullWidth
               size="small"
+              error={Boolean(fieldError("title"))}
+              helperText={fieldError("title") || undefined}
             />
 
             <TextField
@@ -546,6 +610,8 @@ export default function SiteAdminGalary() {
               slotProps={{ htmlInput: { maxLength: 500 } }}
               fullWidth
               size="small"
+              error={Boolean(fieldError("caption"))}
+              helperText={fieldError("caption") || undefined}
             />
 
             <TextField
@@ -555,7 +621,8 @@ export default function SiteAdminGalary() {
               slotProps={{ htmlInput: { maxLength: 255 } }}
               fullWidth
               size="small"
-              helperText="Describes the image for accessibility and SEO."
+              error={Boolean(fieldError("altText"))}
+              helperText={fieldError("altText") || "Describes the image for accessibility and SEO."}
             />
 
             <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>

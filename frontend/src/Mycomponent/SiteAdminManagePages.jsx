@@ -480,8 +480,6 @@ export default function SiteAdminManagePages() {
           .map(getResourceName)
           .filter(Boolean);
 
-        console.log("[ManagePages] Available resources:", sections);
-
         setSliders(sliderList);
         setGalleryItems(galleryList);
 
@@ -495,12 +493,6 @@ export default function SiteAdminManagePages() {
               );
 
               const records = getRecords(response.data);
-
-              console.log(
-                `[ManagePages] ${resource}:`,
-                records.length,
-                "records",
-              );
 
               return [resource, records];
             } catch (err) {
@@ -532,8 +524,6 @@ export default function SiteAdminManagePages() {
 
         setSiteData(merged);
         setResourcesReady(true);
-
-        console.log("[ManagePages] Final site data:", merged);
       } catch (err) {
         console.error("[ManagePages] Resource loading failed:", err);
 
@@ -979,19 +969,26 @@ export default function SiteAdminManagePages() {
           <Stack
             spacing={2}
             sx={{
-              ...hiddenScrollSx,
-              maxHeight: { xs: "none", md: "calc(100vh - 220px)" },
+              display: "flex",
+              flexDirection: "column",
+              height: { xs: "auto", md: "calc(100vh - 180px)" },
+              overflowY: "auto",
+              "&::-webkit-scrollbar": { display: "none" },
+              scrollbarWidth: "none",
+              position: { md: "sticky" },
+              top: { md: 16 },
               pr: { md: 0.5 },
             }}
           >
+            {/* Parent Pages */}
             <Paper
               variant="outlined"
               sx={{
                 p: 2,
                 borderRadius: 3,
                 minWidth: 0,
-                mb: 2,
-                height: "calc(100vh - 250px)",
+                flex: 2.5,
+                minHeight: 0,
                 display: "flex",
                 flexDirection: "column",
               }}
@@ -1002,6 +999,7 @@ export default function SiteAdminManagePages() {
                   mb: 1,
                   alignItems: "center",
                   justifyContent: "space-between",
+                  flexShrink: 0,
                 }}
               >
                 <Typography variant="h6" fontWeight={700}>
@@ -1023,8 +1021,16 @@ export default function SiteAdminManagePages() {
                   New
                 </Button>
               </Stack>
-              <Divider sx={{ mb: 1.5 }} />
-              <Stack spacing={0.75} sx={{ ...hiddenScrollSx, flexGrow: 1 }}>
+              <Divider sx={{ mb: 1.5, flexShrink: 0 }} />
+              <Stack
+                spacing={0.75}
+                sx={{
+                  ...hiddenScrollSx,
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: "auto",
+                }}
+              >
                 {parentPages.map((page) => renderPageItem(page))}
                 {!parentPages.length && (
                   <Typography variant="caption" color="text.secondary">
@@ -1034,22 +1040,36 @@ export default function SiteAdminManagePages() {
               </Stack>
             </Paper>
 
+            {/* Child Pages */}
             <Paper
               variant="outlined"
               sx={{
                 p: 2,
                 borderRadius: 3,
                 minWidth: 0,
-                height: "calc(100vh - 250px)",
+                flex: 1.8,
+                minHeight: 0,
                 display: "flex",
                 flexDirection: "column",
               }}
             >
-              <Typography variant="h6" fontWeight={700} sx={{ mb: 1 }}>
+              <Typography
+                variant="h6"
+                fontWeight={700}
+                sx={{ mb: 1, flexShrink: 0 }}
+              >
                 Child Pages
               </Typography>
-              <Divider sx={{ mb: 1.5 }} />
-              <Stack spacing={0.75} sx={{ ...hiddenScrollSx, flexGrow: 1 }}>
+              <Divider sx={{ mb: 1.5, flexShrink: 0 }} />
+              <Stack
+                spacing={0.75}
+                sx={{
+                  ...hiddenScrollSx,
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: "auto",
+                }}
+              >
                 {childPages.map((page) => renderPageItem(page))}
                 {!childPages.length && (
                   <Typography variant="caption" color="text.secondary">

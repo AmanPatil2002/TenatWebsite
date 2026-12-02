@@ -1,15 +1,15 @@
 const common = () => [
-  [
-    "sitetables",
-    `CREATE TABLE sitetables (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    siteId BIGINT UNSIGNED NOT NULL,
-    baseName VARCHAR(64) NOT NULL,
-    createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY uqSiteTables (siteId, baseName),
-    INDEX idxSiteTablesSite (siteId)
-  ) ENGINE=InnoDB`,
-  ],
+  // [
+  //   "sitetables",
+  //   `CREATE TABLE sitetables (
+  //   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  //   siteId BIGINT UNSIGNED NOT NULL,
+  //   baseName VARCHAR(64) NOT NULL,
+  //   createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  //   UNIQUE KEY uqSiteTables (siteId, baseName),
+  //   INDEX idxSiteTablesSite (siteId)
+  // ) ENGINE=InnoDB`,
+  // ],
   [
     "sitethemes",
     `CREATE TABLE sitethemes (

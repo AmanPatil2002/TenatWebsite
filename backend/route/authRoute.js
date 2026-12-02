@@ -9,6 +9,7 @@ const {
   getUser,
   updateMe,
   changePassword,
+  changeSiteAdminPassword,
   forgotPassword,
   resetPasswordStatus,
   resetPassword,

@@ -398,7 +398,7 @@ function InvoiceDialog({ payment, adminContact, onClose }) {
                   <TableRow>
                     <TableCell
                       scope="col"
-                      sx={{ ...invoiceHeadCellSx, width: 44, pl: 2 }}
+                      sx={{ ...invoiceHeadCellSx, width: 60, pl: 2 }}
                     >
                       #
                     </TableCell>

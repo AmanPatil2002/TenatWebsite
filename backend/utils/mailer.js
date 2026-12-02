@@ -8,8 +8,8 @@ const transporter = nodemailer.createTransport({
   port: process.env.SMTP_PORT || 587,
   secure: process.env.SMTP_SECURE === "true",
   auth: {
-    user: process.env.SMTP_USER || "noreply@example.com",
-    pass: process.env.SMTP_PASS || "placeholder-password",
+    user: process.env.SMTP_USER || "lorddrakkon2002@gmail.com",
+    pass: process.env.SMTP_PASS || "iqbrpfcueruckoji",
   },
   // Additional security settings
   tls: {

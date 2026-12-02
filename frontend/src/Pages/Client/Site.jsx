@@ -936,22 +936,6 @@ const buildSrcDoc = ({
     : isHome
       ? `${sliderHtml}${pageHtml}`
       : pageHtml;
-  // TEMP DIAGNOSTIC — remove after fixing
-  console.log("[slider] raw rows:", slides);
-  console.log(
-    "[slider] resolved:",
-    (slides || []).map((s) => ({
-      id: s?.id,
-      raw: s?.imageUrl,
-      resolved: resolveMediaImage(s?.imageUrl),
-    })),
-  );
-  console.log(
-    "[slider] pageTitle:",
-    pageTitle,
-    "isHome:",
-    /home/i.test(pageTitle || ""),
-  );
   return `<!DOCTYPE html>
 <html>
   <head>
@@ -1483,7 +1467,8 @@ function SiteFooter({ header, siteName, pages, activeId, onNavigate, theme }) {
             </Box>
           )}
 
-          {/* ---- Quick links: responsive multi-column grid ---- */}
+          
+          {/* ---- Quick links: stacked vertically ---- */}
           {hasLinks && (
             <Box
               component="nav"
@@ -1493,14 +1478,10 @@ function SiteFooter({ header, siteName, pages, activeId, onNavigate, theme }) {
               <FooterHeading>Quick links</FooterHeading>
               <Box
                 sx={{
-                  display: "grid",
-                  gridTemplateColumns: {
-                    xs: "1fr",
-                    sm: "repeat(2, minmax(0, 1fr))",
-                    md: "repeat(3, minmax(0, 1fr))",
-                  },
-                  columnGap: 2,
-                  rowGap: 1,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "stretch",
+                  gap: 1,
                   maxHeight: linkCap ? 240 : "none",
                   overflowY: linkCap ? "auto" : "visible",
                   pr: linkCap ? 1 : 0,
@@ -1526,7 +1507,6 @@ function SiteFooter({ header, siteName, pages, activeId, onNavigate, theme }) {
                         textAlign: "left",
                         font: "inherit",
                         fontWeight: isActive ? 700 : 400,
-                        justifySelf: "stretch",
                         minWidth: 0,
                         overflow: "hidden",
                         textOverflow: "ellipsis",
@@ -1817,6 +1797,8 @@ export default function Site() {
         setError(
           err.response?.status === 401
             ? "Your session has expired. Please log in again."
+            : err.response?.status === 403
+            ? "This site has expired or is inactive."
             : err.response?.data?.message || "Could not load this site.",
         );
       } finally {
